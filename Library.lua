@@ -57,11 +57,24 @@ local Library = { } do
     end
     Library.ConfigFolder = "codexa/Configs"
     Library.AssetsFolder = "codexa/Assets"
+    -- images that are given as a link (Icon = "https://...png") are downloaded once into this folder
+    Library.ImageFolder = "Codexa/.assets/img"
 
     if isfolder then
         for _, Folder in { Library.Directory, Library.ConfigFolder, Library.AssetsFolder } do
             if not isfolder(Folder) then
                 makefolder(Folder)
+            end
+        end
+
+        -- nested folder: every level is made on its own, not every executor creates the whole path at once
+        local Built
+
+        for Part in string.gmatch(Library.ImageFolder, "[^/]+") do
+            Built = Built and (Built .. "/" .. Part) or Part
+
+            if not isfolder(Built) then
+                pcall(makefolder, Built)
             end
         end
     end
@@ -153,7 +166,80 @@ local Library = { } do
         IconPack.SetIconsType("lucide")
     end)
 
+    -- Roblox cannot load a web link on its own, so a link is saved as a file in Library.ImageFolder and handed over
+    -- through getcustomasset. A file that is already saved is used right away, a new one is downloaded in the background.
+    local UrlImages = { }
+    local UrlWaiting = { }
+
+    local function IsUrl(Value)
+        return type(Value) == "string" and string.match(Value, "^https?://") ~= nil
+    end
+
+    local function UrlToPath(Url)
+        local Name = string.match(string.gsub(Url, "[%?#].*$", ""), "([^/]+)$") or "image.png"
+
+        Name = string.gsub(Name, "[^%w%._%-]", "_")
+
+        if not string.match(Name, "%.%w+$") then
+            Name = Name .. ".png"
+        end
+
+        return Library.ImageFolder .. "/" .. Name
+    end
+
+    local function CanUseFiles()
+        return writefile and isfile and getcustomasset and true or false
+    end
+
+    -- the saved file as an asset, or nil when it is not on disk yet
+    local function SavedUrlImage(Url)
+        local Known = UrlImages[Url]
+
+        if Known ~= nil then
+            return Known or nil
+        end
+
+        if not CanUseFiles() then return nil end
+
+        local Path = UrlToPath(Url)
+
+        if not isfile(Path) then return nil end
+
+        local Ok, Asset = pcall(getcustomasset, Path)
+
+        if Ok and type(Asset) == "string" and Asset ~= "" then
+            UrlImages[Url] = Asset
+            return Asset
+        end
+
+        return nil
+    end
+
+    local function DownloadUrlImage(Url)
+        local Saved = SavedUrlImage(Url)
+
+        if Saved then return Saved end
+        if not CanUseFiles() then return nil end
+
+        local Ok, Body = pcall(function()
+            return game:HttpGet(Url)
+        end)
+
+        -- an empty answer or an html error page is not a picture
+        if not Ok or type(Body) ~= "string" or #Body == 0 or string.sub(Body, 1, 1) == "<" then
+            return nil
+        end
+
+        if not pcall(writefile, UrlToPath(Url), Body) then return nil end
+
+        return SavedUrlImage(Url)
+    end
+
     local function ResolveIcon(Icon)
+        if IsUrl(Icon) then
+            return SavedUrlImage(Icon) or "rbxassetid://0"
+        end
+
         if type(Icon) == "number" then
             return "rbxassetid://" .. Icon
         end
@@ -266,6 +352,48 @@ local Library = { } do
         end)
     end
 
+    local function FixUrlImage(Object, Url)
+        if SavedUrlImage(Url) then return end
+        if UrlImages[Url] == false then
+            -- already failed once, go straight to the backup logo
+            if Library.FallbackIcon then
+                Object.Image = "rbxassetid://" .. Library.FallbackIcon
+                FixDecalId(Object, tostring(Library.FallbackIcon))
+            end
+            return
+        end
+
+        if UrlWaiting[Url] then
+            table.insert(UrlWaiting[Url], Object)
+            return
+        end
+
+        UrlWaiting[Url] = { Object }
+
+        task.spawn(function()
+            local Asset = DownloadUrlImage(Url)
+            local Waiting = UrlWaiting[Url]
+
+            UrlWaiting[Url] = nil
+
+            if not Asset then
+                UrlImages[Url] = false
+            end
+
+            for _, Waiter in Waiting do
+                pcall(function()
+                    if Asset then
+                        Waiter.Image = Asset
+                    elseif Library.FallbackIcon then
+                        -- no link, no file access or the download failed: show the backup logo instead of nothing
+                        Waiter.Image = "rbxassetid://" .. Library.FallbackIcon
+                        FixDecalId(Waiter, tostring(Library.FallbackIcon))
+                    end
+                end)
+            end
+        end)
+    end
+
     local function ApplyIcon(Object, Icon)
         if not Icon then return end
 
@@ -274,6 +402,11 @@ local Library = { } do
         Object.Image = Image
         Object.ImageRectOffset = ToVector2(Offset)
         Object.ImageRectSize = ToVector2(Size)
+
+        if IsUrl(Icon) then
+            FixUrlImage(Object, Icon)
+            return
+        end
 
         local Id
 
@@ -309,7 +442,9 @@ local Library = { } do
     Library.__index = Library
     Library.Version = "1.4"
     -- the logo shown on the window, the watermark bar and the phone button when a script does not pass its own Icon
-    Library.DefaultIcon = "131901582122198"
+    -- (a link is saved to Codexa/.assets/img the first time; FallbackIcon is the old asset id, used if the link fails)
+    Library.DefaultIcon = "https://files.catbox.moe/z4qzy8.png"
+    Library.FallbackIcon = "131901582122198"
     Library.WindowWidth = 716
     Library.WindowHeight = 540
 
