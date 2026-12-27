@@ -459,8 +459,9 @@ local Settings = Window:Tab({
 
 -- ThemeConfig builds the whole config + theme page: save/load/delete configs and recolor the menu.
 -- Share icon on a config row = copies a share code ("CODEXA-...") to the clipboard.
--- Import box (paste the code, press Import) = applies a shared config; type a name in the box above
--- first and it is also saved into the list under that name. Plain JSON is accepted there too.
+-- Import box (paste the code, press Import) = applies a shared config and saves it into the list.
+-- The name comes from the "config name" box above when filled, otherwise "Imported <creator>".
+-- Plain JSON is accepted there too.
 local Config = Settings:SubTab({
     Name = "Config",
     Icon = "save"
