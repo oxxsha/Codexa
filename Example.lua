@@ -1,7 +1,41 @@
--- Mobile-ready Library.lua: host the patched file yourself and swap the URL below,
--- or load it from your executor workspace:  loadstring(readfile("Library.lua"))()
+-- Codexa example: a tour of every component the library offers, each one wired to something real.
+--
+-- Loading: Library.lua from your executor workspace is used when it exists, otherwise the URL below.
 -- (testing the phone layout on PC: set getgenv().CodexaForceMobile = true before loading)
-local Codexa = loadstring(game:HttpGet("https://raw.githubusercontent.com/oxxsha/Codexa/refs/heads/main/Library.lua"))()
+-- The menu is hidden / shown by tapping the bar at the top centre; there are no floating buttons.
+
+local LIBRARY_URL = "https://raw.githubusercontent.com/oxxsha/Codexa/refs/heads/main/Library.lua"
+
+local Codexa
+
+if isfile and readfile and isfile("Library.lua") then
+    Codexa = loadstring(readfile("Library.lua"))()
+else
+    Codexa = loadstring(game:HttpGet(LIBRARY_URL))()
+end
+
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local Camera = workspace.CurrentCamera
+
+-- controls also run their callback once while they are being created, so the demo callbacks stay quiet
+-- until the menu is fully built
+local Ready = false
+
+local function Notify(Name, Description, Icon)
+    if not Ready then return end
+
+    Codexa:Notification({
+        Name = Name,
+        Description = Description,
+        Icon = Icon or "info",
+        Duration = 3
+    })
+end
+
+--------------------------------------------------------------------------------------------------
+-- Window
+--------------------------------------------------------------------------------------------------
 
 local Window = Codexa:Window({
     Name = "Codexa",
@@ -9,490 +43,421 @@ local Window = Codexa:Window({
     Accent = Color3.fromRGB(179, 165, 255)
 })
 
-local Combat = Window:Tab({
-    Name = "Combat",
-    Icon = "swords"
+--------------------------------------------------------------------------------------------------
+-- Tab 1: Components (one of everything)
+--------------------------------------------------------------------------------------------------
+
+local Components = Window:Tab({
+    Name = "Components",
+    Icon = "layout-grid"
 })
 
-local Aimbot = Combat:SubTab({
-    Name = "Aimbot",
-    Icon = "crosshair"
+-- Sub tab: toggles, buttons, text -----------------------------------------------------------------
+
+local Basics = Components:SubTab({
+    Name = "Basics",
+    Icon = "toggle-left"
 })
 
-local Triggerbot = Combat:SubTab({
-    Name = "Triggerbot",
-    Icon = "zap"
-})
-
-local AimMain = Aimbot:Section({
-    Name = "Main",
+local Toggles = Basics:Section({
+    Name = "Toggles",
     Side = 1
 })
 
-local AimEnabled = AimMain:Toggle({
-    Name = "Enabled",
-    Default = true,
-    Flag = "aim_enabled",
+Toggles:Toggle({
+    Name = "Simple toggle",
+    Default = false,
+    Flag = "demo_simple",
     Callback = function(Value)
-        if Value then
-            Codexa:Notification({
-                Name = "Aimbot enabled",
-                Description = "Targeting is now active.",
-                Icon = "crosshair",
-                Duration = 3
-            })
-        end
+        Notify("Simple toggle", Value and "Switched on." or "Switched off.", "toggle-right")
     end
 })
 
-AimEnabled:Keybind({
-    Default = Enum.KeyCode.Q,
-    Flag = "aim_enabled_key"
-})
-
-AimMain:Toggle({
-    Name = "Team check",
-    Default = true,
-    Flag = "aim_team"
-})
-
-AimMain:Toggle({
-    Name = "Visible check",
+-- a keybind attached to a toggle; Mode = "Toggle" flips it, Mode = "Hold" is on only while held
+local WithKey = Toggles:Toggle({
+    Name = "Toggle with keybind",
     Default = false,
-    Flag = "aim_visible"
+    Flag = "demo_keyed"
 })
 
-AimMain:Dropdown({
-    Name = "Target part",
-    Items = {
-        "Head",
-        "Torso",
-        "Legs",
-        "Random"
-    },
-    Default = "Head",
-    Flag = "aim_part",
-    Callback = function(Value) print("part:", Value) end
+WithKey:Keybind({
+    Default = Enum.KeyCode.F,
+    Mode = "Toggle",
+    Flag = "demo_keyed_key"
 })
 
-AimMain:Dropdown({
-    Name = "Ignored teams",
-    Items = {
-        "Red",
-        "Blue",
-        "Green",
-        "Yellow",
-        "Neutral"
-    },
-    Multi = true,
-    Default = {
-        "Red"
-    },
-    Flag = "aim_ignore",
-    Callback = function(Value) print("ignored:", table.concat(Value, ", ")) end
+local Held = Toggles:Toggle({
+    Name = "Hold to activate",
+    Default = false,
+    Flag = "demo_hold",
+    Callback = function(Value)
+        if Ready then print("hold state:", Value) end
+    end
 })
 
-local AimTuning = Aimbot:Section({
-    Name = "Tuning",
+Held:Keybind({
+    Default = Enum.KeyCode.H,
+    Mode = "Hold",
+    Flag = "demo_hold_key"
+})
+
+local WithColor = Toggles:Toggle({
+    Name = "Toggle with color",
+    Default = true,
+    Flag = "demo_colored"
+})
+
+WithColor:Colorpicker({
+    Name = "Toggle color",
+    Default = Color3.fromRGB(255, 110, 120),
+    Flag = "demo_colored_color"
+})
+
+-- Extra opens a small popup of its own; anything that fits in a section fits in there
+local WithExtra = Toggles:Toggle({
+    Name = "Toggle with options",
+    Default = false,
+    Flag = "demo_extra"
+})
+
+local ExtraOptions = WithExtra:Extra({ })
+
+ExtraOptions:Slider({
+    Name = "Strength",
+    Min = 1,
+    Max = 10,
+    Default = 5,
+    Flag = "demo_extra_strength"
+})
+
+ExtraOptions:Toggle({
+    Name = "Rounded",
+    Default = true,
+    Flag = "demo_extra_rounded"
+})
+
+ExtraOptions:Colorpicker({
+    Name = "Tint",
+    Default = Color3.fromRGB(96, 170, 255),
+    Flag = "demo_extra_tint"
+})
+
+local Buttons = Basics:Section({
+    Name = "Buttons and text",
     Side = 2
 })
 
-AimTuning:Slider({
-    Name = "FOV",
-    Min = 0,
-    Max = 360,
-    Default = 120,
-    Suffix = "°",
-    Flag = "aim_fov"
-})
-
-AimTuning:Slider({
-    Name = "Smoothing",
-    Min = 0,
-    Max = 100,
-    Default = 45,
-    Suffix = "%",
-    Flag = "aim_smooth"
-})
-
-AimTuning:RangeSlider({
-    Name = "Distance range",
-    Min = 0,
-    Max = 1000,
-    Default = {
-        50,
-        600
-    },
-    Suffix = "m",
-    Flag = "aim_range"
-})
-
-AimTuning:Keybind({
-    Name = "Aim key",
-    Default = Enum.KeyCode.E,
-    Flag = "aim_key"
-})
-
-AimTuning:Colorpicker({
-    Name = "FOV color",
-    Default = Color3.fromRGB(179, 165, 255),
-    Transparency = 0.2,
-    Flag = "aim_fov_color"
-})
-
-AimTuning:Button({
-    Name = "Reset tuning",
+Buttons:Button({
+    Name = "Show a notification",
     Callback = function()
         Codexa:Notification({
-            Name = "Tuning reset",
-            Description = "All aim values returned to defaults.",
-            Icon = "rotate-ccw",
-            Duration = 3
+            Name = "Hello",
+            Description = "Notifications take a name, description, icon, color and duration.",
+            Icon = "bell",
+            Color = Color3.fromRGB(96, 170, 255),
+            Duration = 4
         })
     end
 })
 
-local AimPrediction = Aimbot:Section({
-    Name = "Prediction",
+local Clicks = 0
+
+local CounterButton
+CounterButton = Buttons:Button({
+    Name = "Clicked 0 times",
+    Callback = function()
+        Clicks += 1
+        CounterButton:SetText("Clicked " .. Clicks .. " times")
+    end
+})
+
+local StatusLabel = Buttons:Label({
+    Name = "Label: nothing pressed yet"
+})
+
+Buttons:Button({
+    Name = "Update the label",
+    Callback = function()
+        StatusLabel:Set("Label: updated at " .. os.date("%H:%M:%S"))
+    end
+})
+
+local Note = Buttons:Paragraph({
+    Title = "Paragraph",
+    Content = "A paragraph holds longer text. Both its title and its content can be changed later."
+})
+
+Buttons:Button({
+    Name = "Rewrite the paragraph",
+    Callback = function()
+        Note:SetTitle("Rewritten")
+        Note:SetContent("SetTitle and SetContent changed this at " .. os.date("%H:%M:%S") .. ".")
+    end
+})
+
+-- Sub tab: sliders, dropdowns, text input ---------------------------------------------------------
+
+local Inputs = Components:SubTab({
+    Name = "Inputs",
+    Icon = "sliders-horizontal"
+})
+
+local Sliders = Inputs:Section({
+    Name = "Sliders",
     Side = 1
 })
 
-AimPrediction:Toggle({
-    Name = "Velocity prediction",
-    Default = true,
-    Flag = "aim_pred"
+Sliders:Slider({
+    Name = "Whole numbers",
+    Min = 0,
+    Max = 100,
+    Default = 40,
+    Suffix = "%",
+    Flag = "demo_slider_int"
 })
 
-AimPrediction:Slider({
-    Name = "Prediction factor",
+-- Decimals is the step size: 0.1 snaps to tenths, 0.25 to quarters, 5 to multiples of five
+Sliders:Slider({
+    Name = "Tenths",
     Min = 0,
     Max = 3,
     Default = 1.2,
     Decimals = 0.1,
-    Flag = "aim_pred_factor"
+    Flag = "demo_slider_float"
 })
 
-AimPrediction:Toggle({
-    Name = "Resolver",
-    Default = false,
-    Flag = "aim_resolver"
+Sliders:Slider({
+    Name = "Steps of five",
+    Min = 0,
+    Max = 500,
+    Default = 100,
+    Decimals = 5,
+    Suffix = " px",
+    Flag = "demo_slider_step"
 })
 
-local AimExtras = Aimbot:Section({
-    Name = "Aim visuals",
+-- MinGap keeps the two handles from touching
+Sliders:RangeSlider({
+    Name = "Range",
+    Min = 0,
+    Max = 1000,
+    Default = {
+        150,
+        700
+    },
+    MinGap = 50,
+    Suffix = "m",
+    Flag = "demo_range",
+    Callback = function(Value)
+        if Ready then print("range:", Value[1], "to", Value[2]) end
+    end
+})
+
+local Dropdowns = Inputs:Section({
+    Name = "Dropdowns",
     Side = 2
 })
 
-local FovCircle = AimExtras:Toggle({
-    Name = "FOV circle",
-    Default = true,
-    Flag = "aim_fov_show"
+Dropdowns:Dropdown({
+    Name = "Single choice",
+    Items = {
+        "Apple",
+        "Banana",
+        "Cherry",
+        "Grape"
+    },
+    Default = "Banana",
+    Flag = "demo_drop_single",
+    Callback = function(Value)
+        if Ready then print("picked:", Value) end
+    end
 })
 
-local FovOptions = FovCircle:Extra({ })
-
-FovOptions:Slider({
-    Name = "Thickness",
-    Min = 1,
-    Max = 6,
-    Default = 2,
-    Flag = "aim_fov_thick"
+Dropdowns:Dropdown({
+    Name = "Multiple choice",
+    Items = {
+        "Red",
+        "Green",
+        "Blue",
+        "Yellow",
+        "Purple"
+    },
+    Multi = true,
+    Default = {
+        "Red",
+        "Blue"
+    },
+    Flag = "demo_drop_multi",
+    Callback = function(Value)
+        if Ready then print("picked:", table.concat(Value, ", ")) end
+    end
 })
 
-FovOptions:Toggle({
-    Name = "Filled",
-    Default = false,
-    Flag = "aim_fov_filled"
+-- Refresh swaps the item list at runtime, here with the players currently in the server
+local PlayerDrop = Dropdowns:Dropdown({
+    Name = "Players in server",
+    Items = { },
+    Flag = "demo_drop_players"
 })
 
-FovOptions:Colorpicker({
-    Name = "Circle color",
-    Default = Color3.fromRGB(179, 165, 255),
-    Flag = "aim_fov_circle_color"
+local function RefreshPlayers()
+    local Names = { }
+
+    for _, Player in Players:GetPlayers() do
+        table.insert(Names, Player.Name)
+    end
+
+    PlayerDrop:Refresh(Names)
+end
+
+RefreshPlayers()
+
+Dropdowns:Button({
+    Name = "Refresh player list",
+    Callback = RefreshPlayers
 })
 
-AimExtras:Toggle({
-    Name = "Show target",
-    Default = false,
-    Flag = "aim_show_target"
-})
-
-local TriggerMain = Triggerbot:Section({
-    Name = "Trigger",
+local Typing = Inputs:Section({
+    Name = "Text, keys and colors",
     Side = 1
 })
 
-TriggerMain:Toggle({
-    Name = "Enabled",
-    Default = false,
-    Flag = "trig_enabled"
-})
-
-TriggerMain:Slider({
-    Name = "Delay",
-    Min = 0,
-    Max = 500,
-    Default = 80,
-    Suffix = "ms",
-    Flag = "trig_delay"
-})
-
-TriggerMain:Textbox({
-    Name = "Whitelist name",
-    Placeholder = "username",
+-- Finished = true only fires the callback when Enter is pressed or the box loses focus
+Typing:Textbox({
+    Name = "Text input",
+    Placeholder = "type something and press enter",
     Finished = true,
-    Flag = "trig_whitelist"
+    Flag = "demo_text",
+    Callback = function(Value)
+        if Value ~= "" then
+            Notify("You typed", Value, "type")
+        end
+    end
 })
 
-local TriggerFilters = Triggerbot:Section({
-    Name = "Filters",
-    Side = 2
+Typing:Keybind({
+    Name = "Standalone keybind",
+    Default = Enum.KeyCode.K,
+    Flag = "demo_key",
+    Callback = function(Key)
+        Notify("Keybind", "Pressed " .. tostring(Key), "keyboard")
+    end
 })
 
-local WallCheck = TriggerFilters:Toggle({
-    Name = "Wall check",
-    Default = true,
-    Flag = "trig_walls"
+-- Transparency adds an alpha slider to the picker; the callback receives (Color, Alpha)
+Typing:Colorpicker({
+    Name = "Color with alpha",
+    Default = Color3.fromRGB(179, 165, 255),
+    Transparency = 0.25,
+    Flag = "demo_color",
+    Callback = function(Color, Alpha)
+        if Ready then print("color:", Color, "alpha:", Alpha) end
+    end
 })
 
-WallCheck:Keybind({
-    Default = Enum.KeyCode.T,
-    Flag = "trig_walls_key"
+--------------------------------------------------------------------------------------------------
+-- Tab 2: Live demo (components doing real work)
+--------------------------------------------------------------------------------------------------
+
+local Demo = Window:Tab({
+    Name = "Live demo",
+    Icon = "activity"
 })
 
-TriggerFilters:Dropdown({
-    Name = "Ignored classes",
-    Items = {
-        "Scout",
-        "Sniper",
-        "Medic",
-        "Heavy",
-        "Spy"
-    },
-    Multi = true,
-    Flag = "trig_ignore"
-})
-
-local TriggerInfo = Triggerbot:Section({
-    Name = "Notes",
-    Side = 2
-})
-
-TriggerInfo:Paragraph({
-    Title = "How it works",
-    Content = "Triggerbot fires when your crosshair rests on a valid target for longer than the delay."
-})
-
-local Visuals = Window:Tab({
-    Name = "Visuals",
-    Icon = "eye"
-})
-
-local Esp = Visuals:SubTab({
-    Name = "ESP",
-    Icon = "scan-eye"
-})
-
-local World = Visuals:SubTab({
+local World = Demo:SubTab({
     Name = "World",
     Icon = "globe"
 })
 
-local EspMain = Esp:Section({
-    Name = "Players",
+local OriginalFov = Camera.FieldOfView
+local OriginalTime = Lighting.ClockTime
+
+local Environment = World:Section({
+    Name = "Camera and lighting",
     Side = 1
 })
 
-EspMain:Toggle({
-    Name = "Boxes",
-    Default = true,
-    Flag = "esp_boxes"
+local FovSlider = Environment:Slider({
+    Name = "Field of view",
+    Min = 40,
+    Max = 120,
+    Default = math.floor(OriginalFov + 0.5),
+    Suffix = "°",
+    Flag = "demo_fov",
+    Callback = function(Value)
+        if Ready then Camera.FieldOfView = Value end
+    end
 })
 
-EspMain:Toggle({
-    Name = "Names",
-    Default = true,
-    Flag = "esp_names"
-})
-
-EspMain:Toggle({
-    Name = "Tracers",
-    Default = false,
-    Flag = "esp_tracers"
-})
-
-EspMain:Colorpicker({
-    Name = "Box color",
-    Default = Color3.fromRGB(255, 110, 120),
-    Flag = "esp_box_color"
-})
-
-EspMain:Slider({
-    Name = "Text size",
-    Min = 8,
-    Max = 24,
-    Default = 14,
-    Flag = "esp_text_size"
-})
-
-EspMain:Keybind({
-    Name = "Toggle ESP",
-    Default = Enum.KeyCode.X,
-    Flag = "esp_toggle_key"
-})
-
-local EspExtra = Esp:Section({
-    Name = "Extras",
-    Side = 2
-})
-
-EspExtra:Dropdown({
-    Name = "Box style",
-    Items = {
-        "Corner",
-        "Full",
-        "3D"
-    },
-    Default = "Corner",
-    Flag = "esp_style"
-})
-
-EspExtra:Slider({
-    Name = "Render distance",
-    Min = 100,
-    Max = 5000,
-    Default = 1500,
-    Suffix = "m",
-    Flag = "esp_distance"
-})
-
-EspExtra:Label({
-    Name = "Showing 0 players"
-})
-
-local EspHighlight = Esp:Section({
-    Name = "Highlights",
-    Side = 2
-})
-
-local Chams = EspHighlight:Toggle({
-    Name = "Chams",
-    Default = false,
-    Flag = "esp_chams"
-})
-
-Chams:Colorpicker({
-    Name = "Chams color",
-    Default = Color3.fromRGB(179, 165, 255),
-    Transparency = 0.35,
-    Flag = "esp_chams_color"
-})
-
-Chams:Keybind({
-    Default = Enum.KeyCode.C,
-    Flag = "esp_chams_key"
-})
-
-local Glow = EspHighlight:Toggle({
-    Name = "Glow",
-    Default = false,
-    Flag = "esp_glow"
-})
-
-Glow:Colorpicker({
-    Name = "Glow color",
-    Default = Color3.fromRGB(96, 170, 255),
-    Flag = "esp_glow_color"
-})
-
-local WorldMain = World:Section({
-    Name = "Environment",
-    Side = 1
-})
-
-WorldMain:Toggle({
-    Name = "Fullbright",
-    Default = false,
-    Flag = "world_fullbright"
-})
-
-WorldMain:Slider({
+local TimeSlider = Environment:Slider({
     Name = "Time of day",
     Min = 0,
     Max = 24,
-    Default = 14,
+    Default = math.floor(OriginalTime * 2 + 0.5) / 2,
+    Decimals = 0.5,
     Suffix = "h",
-    Flag = "world_time"
+    Flag = "demo_time",
+    Callback = function(Value)
+        if Ready then Lighting.ClockTime = Value end
+    end
 })
 
-WorldMain:Colorpicker({
-    Name = "Ambient",
-    Default = Color3.fromRGB(120, 130, 160),
-    Flag = "world_ambient"
+-- Set moves a slider from code (and fires its callback, so the camera follows too)
+Environment:Button({
+    Name = "Restore original values",
+    Callback = function()
+        FovSlider:Set(math.floor(OriginalFov + 0.5))
+        TimeSlider:Set(math.floor(OriginalTime * 2 + 0.5) / 2)
+
+        Camera.FieldOfView = OriginalFov
+        Lighting.ClockTime = OriginalTime
+
+        Notify("Restored", "Field of view and time of day are back to how they were.", "rotate-ccw")
+    end
 })
 
-WorldMain:Dropdown({
-    Name = "Sky preset",
-    Items = {
-        "Default",
-        "Clear",
-        "Storm",
-        "Night"
-    },
-    Default = "Default",
-    Flag = "world_sky"
-})
-
-WorldMain:Textbox({
-    Name = "Skybox id",
-    Placeholder = "rbxassetid://",
-    Finished = true,
-    Flag = "world_skybox"
-})
-
-local WorldEffects = World:Section({
-    Name = "Effects",
+local Server = World:Section({
+    Name = "This server",
     Side = 2
 })
 
-WorldEffects:Toggle({
-    Name = "No fog",
-    Default = false,
-    Flag = "world_nofog"
+local PlayerCount = Server:Label({
+    Name = "Players: ..."
 })
 
-WorldEffects:Toggle({
-    Name = "No shadows",
-    Default = true,
-    Flag = "world_noshadows"
+local FpsLabel = Server:Label({
+    Name = "FPS: ..."
 })
 
-WorldEffects:Slider({
-    Name = "Field of view",
-    Min = 70,
-    Max = 120,
-    Default = 90,
-    Suffix = "°",
-    Flag = "world_fov"
+Server:Label({
+    Name = "Place id: " .. game.PlaceId
 })
 
-WorldEffects:Button({
-    Name = "Reset lighting",
-    Callback = function()
-        Codexa:Notification({
-            Name = "Lighting reset",
-            Description = "All environment values were restored.",
-            Icon = "rotate-ccw",
-            Duration = 3
-        })
+-- Codexa:Thread and Codexa:Connect are cleaned up automatically when the library unloads
+local Frames = 0
+
+Codexa:Connect(game:GetService("RunService").RenderStepped, function()
+    Frames += 1
+end)
+
+Codexa:Thread(function()
+    while task.wait(1) do
+        PlayerCount:Set("Players: " .. #Players:GetPlayers() .. " / " .. Players.MaxPlayers)
+        FpsLabel:Set("FPS: " .. Frames)
+        Frames = 0
     end
-})
+end)
+
+--------------------------------------------------------------------------------------------------
+-- Tab 3: Settings
+--------------------------------------------------------------------------------------------------
 
 local Settings = Window:Tab({
     Name = "Settings",
     Icon = "settings"
 })
 
+-- ThemeConfig builds the whole config + theme page: save/load/delete configs and recolor the menu
 local Config = Settings:SubTab({
     Name = "Config",
     Icon = "save"
@@ -500,13 +465,48 @@ local Config = Settings:SubTab({
 
 Config:ThemeConfig({ })
 
+local Developer = Settings:SubTab({
+    Name = "Developer",
+    Icon = "code"
+})
+
+local Flags = Developer:Section({
+    Name = "Flags",
+    Side = 1
+})
+
+Flags:Paragraph({
+    Title = "Reading values",
+    Content = "Every control with a Flag stores its value in Codexa.Flags[flag], so scripts can read it at any time."
+})
+
+Flags:Button({
+    Name = "Print a few flags",
+    Callback = function()
+        print("simple toggle:", Codexa.Flags.demo_simple)
+        print("tenths slider:", Codexa.Flags.demo_slider_float)
+        print("single dropdown:", Codexa.Flags.demo_drop_single)
+        print("range:", Codexa.Flags.demo_range and Codexa.Flags.demo_range[1], Codexa.Flags.demo_range and Codexa.Flags.demo_range[2])
+        Notify("Flags printed", "Open the developer console (F9) to see them.", "terminal")
+    end
+})
+
+--------------------------------------------------------------------------------------------------
+-- Watermark + welcome notification
+--------------------------------------------------------------------------------------------------
+
+-- fixed at the top centre; tap or click it to hide or show the whole menu
 Window:Watermark({
     Name = "Codexa"
 })
 
+task.delay(0.5, function()
+    Ready = true
+end)
+
 Codexa:Notification({
     Name = "Codexa loaded",
-    Description = Codexa.IsMobile and "Tap the floating button to open or close the menu."
+    Description = Codexa.IsMobile and "Tap the top bar to hide or show the menu."
         or "Press G to toggle the menu.",
     Icon = "check",
     Duration = 6
