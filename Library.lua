@@ -1,4 +1,4 @@
--- Codexa Library v1.2: tab pill moved to a bottom floating pill (active tab shows its label), left rail + bottom sub-tab pill removed, sub-tabs now sit in the top bar.
+-- Codexa Library v1.2: bottom tab pill (gap from window), sub-tabs in top bar, resize grip, 75% mobile height, click an open tab twice to hide the window.
 if getgenv().codexa and getgenv().codexa.Unload then
     getgenv().codexa:Unload()
 end
@@ -347,6 +347,8 @@ local Library = { } do
     Library.MenuKeybind = Enum.KeyCode.G
     Library.Binding = false
     Library.UserScale = 1
+    -- phones/tablets: the window takes this share of the screen height (override: getgenv().CodexaMobileHeight = 0.6)
+    Library.MobileHeight = (getgenv and tonumber(getgenv().CodexaMobileHeight)) or 0.75
     Library.Silent = false
     Library.ThemeDirty = false
     Library.PreloadDirty = false
@@ -1199,7 +1201,7 @@ local Library = { } do
         end
     end
 
-    local function UpdateScale()
+    local function UpdateScale(KeepWindows)
         local Scale = Library.UserScale
 
         if IsMobile and workspace.CurrentCamera then
@@ -1208,8 +1210,9 @@ local Library = { } do
             local AvailX = math.max(Viewport.X - Safe.Left - Safe.Right, 100)
             local AvailY = math.max(Viewport.Y - Safe.Top - Safe.Bottom, 100)
             local FitX = (AvailX * 0.96) / (Library.WindowWidth + 20)
-            local FitY = (AvailY * 0.92) / (Library.WindowHeight + 25)
-            Scale = Scale * math.clamp(math.min(FitX, FitY), 0.3, 1)
+            local FitH = (AvailY * Library.MobileHeight) / Library.WindowHeight
+            local FitG = (AvailY * 0.96) / (Library.WindowHeight + 64)
+            Scale = Scale * math.clamp(math.min(FitX, FitH, FitG), 0.3, 1)
         end
 
         local Old = Library.UIScale.Instance.Scale
@@ -1230,6 +1233,8 @@ local Library = { } do
 
         Library.UIScale.Instance.Scale = Scale
         Library.PopupScale.Instance.Scale = Scale
+
+        if KeepWindows then return end
 
         if IsMobile then
             for _, Window in Library.Windows do
@@ -2783,7 +2788,8 @@ local Library = { } do
         local RailH = 50
         local RailMinW = 120
         local MainX = 0
-        local RailY = H - math.floor(RailH / 2)
+        local RailGap = 14
+        local RailY = H + RailGap
         local RootW = W
         local RootH = RailY + RailH
         local ColW = math.floor((W - 46) / 2)
@@ -2801,7 +2807,7 @@ local Library = { } do
             Tabs = { },
             Current = nil,
             ContentW = W - 30,
-            ContentH = H - 96,
+            ContentH = H - 80,
             ColW = ColW,
             Col2X = Col2X,
             Items = { }
@@ -3449,10 +3455,107 @@ local Library = { } do
             Profile:SetOpen(not Profile.IsOpen)
         end)
 
+        -- resize grip: drag the curved corner at the bottom-right of the window
+        Items.GripArc = MakeFrame({
+            Parent = Items.Main.Instance,
+            Pos = UDim2.fromOffset(W - 12, H - 12),
+            Size = UDim2.fromOffset(1, 1),
+            Z = 29
+        })
+
+        for Step = 0, 5 do
+            local A1 = math.rad(4 + Step * 15)
+            local A2 = math.rad(16 + Step * 15)
+            local X1, Y1 = math.cos(A1) * 8, math.sin(A1) * 8
+            local X2, Y2 = math.cos(A2) * 8, math.sin(A2) * 8
+            local Seg = MakeFrame({
+                Parent = Items.GripArc.Instance,
+                Anchor = Vector2.new(0.5, 0.5),
+                Pos = UDim2.fromOffset((X1 + X2) / 2, (Y1 + Y2) / 2),
+                Size = UDim2.fromOffset(math.sqrt((X2 - X1) ^ 2 + (Y2 - Y1) ^ 2) + 0.8, 2),
+                Color = "DimText",
+                Round = 1,
+                Z = 30
+            })
+            Seg.Instance.Rotation = math.deg(math.atan2(Y2 - Y1, X2 - X1))
+        end
+
+        Items.Grip = MakeButton({
+            Parent = Items.Main.Instance,
+            Pos = UDim2.fromOffset(W - 34, H - 34),
+            Size = UDim2.fromOffset(34, 34),
+            Z = 31
+        })
+
+        local Resizing = false
+        local RStart, RUser, RScale, RTopLeft
+
+        local function SyncScaleSlider()
+            ScalePercent = math.clamp(Library:Round(Library.UserScale * 100, 5), 50, 150)
+
+            local Normal = (ScalePercent - 50) / 100
+
+            ScaleValue.Instance.Text = tostring(ScalePercent) .. "%"
+            ScaleFill.Instance.Size = UDim2.new(Normal, 0, 1, 0)
+            ScaleKnob.Instance.Position = UDim2.new(Normal, 0, 0.5, 0)
+        end
+
+        SyncScaleSlider()
+
+        Library:Connect(Items.Grip.Instance.InputBegan, function(Input)
+            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+            if not IsClick and not IsTouch then return end
+
+            if Profile.IsOpen then Profile:SetOpen(false) end
+            Library:CloseAllPopups()
+
+            Resizing = true
+            RStart = Vector2.new(Input.Position.X, Input.Position.Y)
+            RUser = Library.UserScale
+            RScale = Library:GetScreenScale()
+
+            local P = Items.Root.Instance.Position
+            RTopLeft = Vector2.new(P.X.Offset, P.Y.Offset) * RScale
+        end)
+
+        Library:Connect(UserInputService.InputChanged, function(Input)
+            if not Resizing then return end
+
+            local IsMove = Input.UserInputType == Enum.UserInputType.MouseMovement
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+            if not IsMove and not IsTouch then return end
+
+            local Delta = Vector2.new(Input.Position.X, Input.Position.Y) - RStart
+            local Change = (Delta.X * W + Delta.Y * H) / (W * W + H * H)
+
+            Library.UserScale = math.clamp(RUser * (RScale + Change) / RScale, 0.5, 1.5)
+            UpdateScale(true)
+
+            local NewScale = Library:GetScreenScale()
+
+            Items.Root.Instance.Position = UDim2.fromOffset(
+                RTopLeft.X / NewScale,
+                RTopLeft.Y / NewScale
+            )
+        end)
+
+        Library:Connect(UserInputService.InputEnded, function(Input)
+            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+            if (IsClick or IsTouch) and Resizing then
+                Resizing = false
+                SyncScaleSlider()
+            end
+        end)
+
         Items.Content = MakeFrame({
             Parent = Items.Main.Instance,
             Pos = UDim2.fromOffset(15, 65),
-            Size = UDim2.fromOffset(W - 30, H - 96),
+            Size = UDim2.fromOffset(W - 30, H - 80),
             Clip = true,
             Z = 2
         })
@@ -3572,8 +3675,29 @@ local Library = { } do
             Window:FitSubBar(Instant)
         end
 
+        function Window:SetBody(Bool)
+            if Window.BodyHidden == (not Bool) then return end
+
+            Window.BodyHidden = not Bool
+
+            if Profile.IsOpen then Profile:SetOpen(false) end
+            Library:CloseAllPopups()
+
+            local Sub = Window.Current and Window.Current.Current
+            if Sub and Sub.SnapVisible then
+                Sub:SnapVisible()
+            end
+
+            Items.Main:FadeDescendants(Bool)
+        end
+
         function Window:SetOpen(Bool)
             Window.IsOpen = Bool
+
+            if Bool and Window.BodyHidden then
+                Window.BodyHidden = false
+                Items.Main.Instance.Visible = true
+            end
 
             if Window.MobileToggle then
                 Window.MobileToggle:SetActive(Bool)
@@ -3751,8 +3875,8 @@ local Library = { } do
         SetRest(Items.Label.Instance, "TextTransparency", 1)
 
         local function SyncTabWidth()
-            local Bounds = math.ceil(Items.Label.Instance.TextBounds.X)
-            if Bounds <= 0 then return end
+            local Bounds = math.ceil(MeasureText(Tab.Name, 15, 300, UiFontBold).X) + 2
+            if Bounds <= 2 then return end
 
             ExpandedW = 40 + Bounds + 14
             Tab.ExpandedW = ExpandedW
@@ -3765,6 +3889,7 @@ local Library = { } do
 
         Library:Connect(Items.Label.Instance:GetPropertyChangedSignal("TextBounds"), SyncTabWidth)
         task.defer(SyncTabWidth)
+        Library:Connect(Library.UIScale.Instance:GetPropertyChangedSignal("Scale"), SyncTabWidth)
 
         Items.Hit = MakeButton({
             Parent = Items.Row.Instance,
@@ -3884,6 +4009,22 @@ local Library = { } do
         end
 
         Items.Hit:Connect("MouseButton1Down", function()
+            if Window.BodyHidden then
+                Tab.LastTap = nil
+                Tab:Select()
+                Window:SetBody(true)
+                return
+            end
+
+            local Now = os.clock()
+
+            if Tab.LastTap and Now - Tab.LastTap < 0.4 then
+                Tab.LastTap = nil
+                Window:SetBody(false)
+                return
+            end
+
+            Tab.LastTap = Now
             Tab:Select()
         end)
 
@@ -3971,8 +4112,8 @@ local Library = { } do
         SetRest(Items.Label.Instance, "TextTransparency", 1)
 
         local function SyncWidth()
-            local Bounds = math.ceil(Items.Label.Instance.TextBounds.X)
-            if Bounds <= 0 then return end
+            local Bounds = math.ceil(MeasureText(SubTab.Name, 15, 300, UiFont).X) + 2
+            if Bounds <= 2 then return end
 
             ExpandedW = 37 + Bounds + 12
             SubTab.ExpandedW = ExpandedW
@@ -3986,6 +4127,7 @@ local Library = { } do
 
         Library:Connect(Items.Label.Instance:GetPropertyChangedSignal("TextBounds"), SyncWidth)
         task.defer(SyncWidth)
+        Library:Connect(Library.UIScale.Instance:GetPropertyChangedSignal("Scale"), SyncWidth)
 
         Items.Hit = MakeButton({
             Parent = Items.Pill.Instance,
