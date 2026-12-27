@@ -2795,9 +2795,13 @@ local Library = { } do
     --   CaseSensitive = true          set false for keys that should match in any letter case
     --   Closable = true               the X button; UnloadOnClose = true removes the whole library when it is pressed
     --   OnSuccess(Key, Info), OnFail(Key, Message), OnClose()   optional callbacks
+    --   KickOnExpire = true           when the key runs out while the script is running, a box says so and the library
+    --                                 unloads (OnExpire(Info) is called first); set false to only read Info.Expires yourself
     --   Wait = false                  do not hold the script; returns a handle with :Close() and :IsOpen() instead
     --
-    -- Info holds Key, Hwid, Message and, for a server check, Body (the raw answer), Data (decoded JSON) and Expires.
+    -- Info holds Key, Hwid, Message, Note, Expires (unix seconds, nil = never expires), Lifetime (true when Expires is nil)
+    -- and, for a server check, Body (the raw answer) and Data (decoded JSON). It is also kept in Codexa.KeyInfo,
+    -- the key itself in Codexa.Key. Codexa:ForgetKey(Name) removes a saved key, Codexa:GetKeyPath(Name) says where it is.
     -- A check that is done by the script itself can be read and skipped by anyone who runs it. For real protection
     -- check on a server and hand out the main script only after a good answer (loadstring(Info.Body)()).
     do
@@ -2894,7 +2898,13 @@ local Library = { } do
             ClearSaved(SavePath(Name))
 
             Library.Key = nil
+            Library.KeyInfo = nil
             Library.KeyVerified = false
+        end
+
+        -- the file a saved key lives in (Name is the window's Name / SaveName)
+        Library.GetKeyPath = function(Self, Name)
+            return SavePath(Name)
         end
 
         -- the local list: returns Ok, Message, Extra
@@ -2924,7 +2934,7 @@ local Library = { } do
                             return false, "This key is locked to another device."
                         end
 
-                        return true, Entry.Note or "Key accepted.", {
+                        return true, "Key accepted.", {
                             Expires = Entry.Expires,
                             Note = Entry.Note
                         }
@@ -3052,8 +3062,40 @@ local Library = { } do
             return Valid and "ok" or "bad", Message
         end
 
+        -- an expiry as unix seconds; nil means "never" (nothing, 0, a negative number, or text that is not a date)
+        -- accepted: seconds, milliseconds, "1767225600", "2027-06-01" and "2027-06-01T12:00:00Z"
+        local function NormalizeExpiry(Value)
+            if type(Value) == "string" then
+                local Number = tonumber(Value)
+
+                if Number then
+                    Value = Number
+                else
+                    local Ok, Stamp = pcall(function()
+                        local Year, Month, Day = string.match(Value, "^(%d%d%d%d)-(%d%d)-(%d%d)$")
+
+                        if Year then
+                            return DateTime.fromUniversalTime(tonumber(Year), tonumber(Month), tonumber(Day)).UnixTimestamp
+                        end
+
+                        return DateTime.fromIsoDate(Value).UnixTimestamp
+                    end)
+
+                    Value = Ok and Stamp or nil
+                end
+            end
+
+            if type(Value) ~= "number" or Value <= 0 then return nil end
+
+            if Value > 100000000000 then
+                Value = Value / 1000
+            end
+
+            return math.floor(Value)
+        end
+
         -- runs whatever check the script set up: returns "ok" / "bad" / "error", Message, Info
-        local function Check(Params, Key, Hwid)
+        local function RawCheck(Params, Key, Hwid)
             local Info = {
                 Key = Key,
                 Hwid = Hwid
@@ -3119,6 +3161,22 @@ local Library = { } do
             end
 
             return "bad", LocalMessage or "That key is not valid.", Info
+        end
+
+        -- RawCheck plus the expiry: a key that is accepted but already out of date counts as wrong
+        local function Check(Params, Key, Hwid)
+            local Status, Message, Info = RawCheck(Params, Key, Hwid)
+
+            if Status == "ok" then
+                Info.Expires = NormalizeExpiry(Info.Expires)
+                Info.Lifetime = Info.Expires == nil
+
+                if Info.Expires and os.time() >= Info.Expires then
+                    return "bad", "This key has expired.", Info
+                end
+            end
+
+            return Status, Message, Info
         end
 
         local function MakeKeyButton(Parent, Connections, Rect, Text, Fill, TextColor, OnTap)
@@ -3208,6 +3266,46 @@ local Library = { } do
                 return not Controller.Closed
             end
 
+            -- a key with an end date: when it passes while the script runs, say so and shut the library down
+            local function WatchExpiry(Info)
+                if Params.KickOnExpire == false then return end
+                if type(Info) ~= "table" or type(Info.Expires) ~= "number" then return end
+
+                Library:Thread(function()
+                    while not Library.Unloaded and os.time() < Info.Expires do
+                        task.wait(1)
+                    end
+
+                    if Library.Unloaded then return end
+
+                    Library.KeyVerified = false
+
+                    if Params.OnExpire then
+                        Library:SafeCall(Params.OnExpire, Info)
+                    end
+
+                    local function Leave()
+                        if not Library.Unloaded then
+                            Library:Unload()
+                        end
+                    end
+
+                    Library:Dialog({
+                        Title = "Key expired",
+                        Content = "Your key has run out. Get a new one and run the script again.",
+                        Icon = "clock",
+                        ConfirmText = "OK",
+                        ShowCancel = false,
+                        OnConfirm = Leave,
+                        OnCancel = Leave
+                    })
+
+                    -- a box that was already open would swallow the one above: leave anyway after a while
+                    task.wait(30)
+                    Leave()
+                end)
+            end
+
             -- the first answer is the final one: the callbacks run once, after the caller has been released
             local function Finish(Success, Key, Info)
                 if Result then return end
@@ -3216,7 +3314,10 @@ local Library = { } do
 
                 if Success then
                     Library.Key = Key
+                    Library.KeyInfo = Info
                     Library.KeyVerified = true
+
+                    WatchExpiry(Info)
 
                     if Params.OnSuccess then
                         task.defer(function()
@@ -8053,6 +8154,82 @@ local Library = { } do
         end
 
         return setmetatable(Label, Library)
+    end
+
+    -- Stat: a read-only row with the name on the left and a value on the right (key status, expiry date, ping, ...)
+    --   Section:Stat({ Name = "Status", Value = "Active", Color = "Accent" })   Color: a theme color name or a Color3
+    --   Stat:Set(Value), Stat:SetColor(Color), Stat:Get()
+    Library.Stat = function(Self, Params)
+        Params = Params or { }
+
+        local Section = Self
+
+        local Stat = {
+            Name = Params.Name or "Stat",
+            Value = tostring(Params.Value == nil and "" or Params.Value),
+            Items = { }
+        }
+
+        local Tone = Params.Color or "Text"
+        local Row = Section:AddRow(26, Stat.Name)
+        local Total = Section.Width - 28
+        local NameW = math.floor(Total * 0.4)
+
+        local function ToneColor()
+            if typeof(Tone) == "Color3" then
+                return Tone
+            end
+
+            return Library.Theme[Tone] or Library.Theme.Text
+        end
+
+        Stat.Items.Name = MakeText({
+            Parent = Row.Instance,
+            Text = Stat.Name,
+            TextSize = 15,
+            Anchor = Vector2.new(0, 0.5),
+            Pos = UDim2.new(0, 14, 0.5, 0),
+            Size = UDim2.fromOffset(NameW, 20),
+            Color = "DimText",
+            Truncate = true,
+            Z = 5
+        })
+
+        Stat.Items.Value = MakeText({
+            Parent = Row.Instance,
+            Text = Stat.Value,
+            TextSize = 15,
+            Anchor = Vector2.new(1, 0.5),
+            Pos = UDim2.new(1, -14, 0.5, 0),
+            Size = UDim2.fromOffset(Total - NameW - 8, 20),
+            Color = "Text",
+            Align = Enum.TextXAlignment.Right,
+            Truncate = true,
+            Z = 5
+        })
+
+        Stat.Items.Value:ChangeItemTheme({ TextColor3 = ToneColor })
+        Stat.Items.Value.Instance.TextColor3 = ToneColor()
+
+        function Stat:Set(Value)
+            Stat.Value = tostring(Value)
+            Stat.Items.Value.Instance.Text = Stat.Value
+        end
+
+        function Stat:Get()
+            return Stat.Value
+        end
+
+        function Stat:SetColor(Color)
+            Color = Color or "Text"
+
+            if Tone == Color then return end
+
+            Tone = Color
+            Stat.Items.Value:Tween({ TextColor3 = ToneColor() })
+        end
+
+        return setmetatable(Stat, Library)
     end
 
     Library.Paragraph = function(Self, Params)
