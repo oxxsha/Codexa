@@ -2774,6 +2774,1102 @@ local Library = { } do
         return Dialog
     end
 
+    -- Key system --------------------------------------------------------------------------------------------------------
+    -- local Ok, Key, Info = Codexa:KeySystem({ ... })
+    --
+    -- Opens a key window that looks like the rest of the menu and (Wait = true, the default) holds the script until the key
+    -- is accepted. Returns true, Key, Info when the key is accepted and false when the window is closed, so a script
+    -- can simply stop there:   if not (Codexa:KeySystem({ ... })) then return end
+    --
+    --   Name, Subtitle, Description   texts on the window
+    --   Icon                          lucide name, asset id or link (a key icon by default)
+    --   Placeholder                   hint inside the input box
+    --   Keys                          local list: "KEY", or { Key = "KEY", Expires = os.time(...), Hwid = "...", Note = "..." }
+    --   Endpoint                      link of your own key server; "{key}" and "{hwid}" are replaced in it, when they are
+    --                                 missing "?key=...&hwid=..." is added. Answer: JSON { "valid": true } or the word "true"
+    --   ParseResponse                 function(Body, Key, StatusCode) -> Ok, Message, Extra   (for servers with another format)
+    --   Validate                      function(Key, Hwid) -> Ok, Message, Extra   (may yield; replaces Keys and Endpoint)
+    --   GetKeyLink, DiscordLink       adds a "Get key" / "Discord" button that copies the link
+    --   SaveKey = true                remembers the key in codexa/key_<Name>.txt and signs in on its own next time
+    --   MaxAttempts = 5, Cooldown = 30   wrong keys allowed in a row, and the wait after that (seconds)
+    --   CaseSensitive = true          set false for keys that should match in any letter case
+    --   Closable = true               the X button; UnloadOnClose = true removes the whole library when it is pressed
+    --   OnSuccess(Key, Info), OnFail(Key, Message), OnClose()   optional callbacks
+    --   Wait = false                  do not hold the script; returns a handle with :Close() and :IsOpen() instead
+    --
+    -- Info holds Key, Hwid, Message and, for a server check, Body (the raw answer), Data (decoded JSON) and Expires.
+    -- A check that is done by the script itself can be read and skipped by anyone who runs it. For real protection
+    -- check on a server and hand out the main script only after a good answer (loadstring(Info.Body)()).
+    do
+        local TrueWords = {
+            ["true"] = true,
+            ["1"] = true,
+            yes = true,
+            ok = true,
+            valid = true,
+            success = true
+        }
+
+        local ValidStatus = {
+            ok = true,
+            valid = true,
+            active = true,
+            success = true
+        }
+
+        local KeyGreen = Color3.fromRGB(72, 214, 168)
+
+        local function Trim(Text)
+            return (string.gsub(tostring(Text or ""), "^%s*(.-)%s*$", "%1"))
+        end
+
+        local function GetHwid()
+            local Ok, Id = pcall(function()
+                return game:GetService("RbxAnalyticsService"):GetClientId()
+            end)
+
+            if Ok and type(Id) == "string" and Id ~= "" then
+                return Id
+            end
+
+            return "unknown"
+        end
+
+        Library.GetHwid = function(Self)
+            return GetHwid()
+        end
+
+        local function SavePath(Name)
+            local Clean = string.gsub(tostring(Name or "codexa"), "[^%w_%-]", "")
+
+            if Clean == "" then
+                Clean = "codexa"
+            end
+
+            return Library.Directory .. "/key_" .. Clean .. ".txt"
+        end
+
+        local function ReadSaved(Path)
+            if type(readfile) ~= "function" or type(isfile) ~= "function" then return nil end
+
+            local Ok, Body = pcall(function()
+                if not isfile(Path) then return nil end
+
+                return readfile(Path)
+            end)
+
+            if Ok and type(Body) == "string" then
+                Body = Trim(Body)
+
+                if Body ~= "" then
+                    return Body
+                end
+            end
+
+            return nil
+        end
+
+        local function WriteSaved(Path, Key)
+            if type(writefile) ~= "function" then return end
+
+            pcall(writefile, Path, Key)
+        end
+
+        local function ClearSaved(Path)
+            if type(isfile) ~= "function" then return end
+
+            pcall(function()
+                if not isfile(Path) then return end
+
+                if type(delfile) == "function" then
+                    delfile(Path)
+                elseif type(writefile) == "function" then
+                    writefile(Path, "")
+                end
+            end)
+        end
+
+        -- forgets the key a window called Name saved (the next KeySystem call asks for it again)
+        Library.ForgetKey = function(Self, Name)
+            ClearSaved(SavePath(Name))
+
+            Library.Key = nil
+            Library.KeyVerified = false
+        end
+
+        -- the local list: returns Ok, Message, Extra
+        local function MatchLocal(List, Key, CaseSensitive, Hwid)
+            local Wanted = CaseSensitive and Key or string.lower(Key)
+
+            for _, Entry in ipairs(List) do
+                local Text = Entry
+
+                if type(Entry) == "table" then
+                    Text = Entry.Key or Entry[1]
+                end
+
+                if type(Text) == "string" then
+                    local Compare = CaseSensitive and Text or string.lower(Text)
+
+                    if Compare == Wanted then
+                        if type(Entry) ~= "table" then
+                            return true, "Key accepted.", { }
+                        end
+
+                        if type(Entry.Expires) == "number" and os.time() >= Entry.Expires then
+                            return false, "This key has expired."
+                        end
+
+                        if type(Entry.Hwid) == "string" and Entry.Hwid ~= Hwid then
+                            return false, "This key is locked to another device."
+                        end
+
+                        return true, Entry.Note or "Key accepted.", {
+                            Expires = Entry.Expires,
+                            Note = Entry.Note
+                        }
+                    end
+                end
+            end
+
+            return false, "That key is not valid."
+        end
+
+        -- a plain GET that also hands back the body of 4xx answers (many key servers answer a wrong key with 403)
+        local function Fetch(Url)
+            local Send = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+
+            if type(Send) == "function" then
+                local OkSend, Response = pcall(Send, {
+                    Url = Url,
+                    Method = "GET"
+                })
+
+                if OkSend and type(Response) == "table" and type(Response.Body) == "string" then
+                    return Response.Body, Response.StatusCode
+                end
+            end
+
+            local Ok, Body = pcall(function()
+                return game:HttpGet(Url)
+            end)
+
+            if Ok and type(Body) == "string" then
+                return Body, 200
+            end
+
+            return nil
+        end
+
+        -- JSON { valid / success / authenticated = true } or { status = "valid" / "ok" / "active" / "success" },
+        -- otherwise a plain "true" / "valid" / "ok" / "success" / "1"
+        local function ParseBody(Body)
+            local Ok, Data = pcall(function()
+                return HttpService:JSONDecode(Body)
+            end)
+
+            if Ok and type(Data) == "table" then
+                local Status = type(Data.status) == "string" and string.lower(Data.status) or nil
+
+                local Valid = Data.valid == true
+                    or Data.success == true
+                    or Data.authenticated == true
+                    or (Status ~= nil and ValidStatus[Status] == true)
+
+                local Message = Data.message or Data.error or Data.reason
+
+                if type(Message) ~= "string" then
+                    Message = nil
+                end
+
+                return Valid, Message, Data
+            end
+
+            return TrueWords[string.lower(Trim(Body))] == true, nil, nil
+        end
+
+        -- returns "ok" / "bad" / "error", Message ("error" = the server could not be asked, it is not the key's fault)
+        local function CheckRemote(Params, Key, Hwid, Info)
+            local Url = Params.Endpoint
+            local EncKey = HttpService:UrlEncode(Key)
+            local EncHwid = HttpService:UrlEncode(Hwid)
+            local HadKey = string.find(Url, "{key}", 1, true) ~= nil
+
+            -- a function as replacement, because the encoded text contains % signs
+            Url = string.gsub(Url, "{key}", function()
+                return EncKey
+            end)
+
+            Url = string.gsub(Url, "{hwid}", function()
+                return EncHwid
+            end)
+
+            if not HadKey then
+                Url = Url .. (string.find(Url, "?", 1, true) and "&" or "?") .. "key=" .. EncKey .. "&hwid=" .. EncHwid
+            end
+
+            local Body, Code = Fetch(Url)
+
+            if type(Body) ~= "string" or Body == "" then
+                return "error", "Could not reach the key server."
+            end
+
+            Info.Body = Body
+            Info.Code = Code
+
+            if type(Code) == "number" and (Code >= 500 or Code == 429) then
+                return "error", "The key server is busy. Try again in a moment."
+            end
+
+            if type(Params.ParseResponse) == "function" then
+                local Ran, Ok, Message, Extra = pcall(Params.ParseResponse, Body, Key, Code)
+
+                if not Ran then
+                    warn(Ok)
+                    return "error", "The key server sent an answer that could not be read."
+                end
+
+                if type(Extra) == "table" then
+                    for Name, Value in pairs(Extra) do
+                        Info[Name] = Value
+                    end
+                end
+
+                return Ok and "ok" or "bad", type(Message) == "string" and Message or nil
+            end
+
+            if string.sub(Trim(Body), 1, 1) == "<" then
+                return "error", "Could not reach the key server."
+            end
+
+            local Valid, Message, Data = ParseBody(Body)
+
+            if Data then
+                Info.Data = Data
+                Info.Expires = Data.expires or Data.expiry or Data.expires_at
+            end
+
+            return Valid and "ok" or "bad", Message
+        end
+
+        -- runs whatever check the script set up: returns "ok" / "bad" / "error", Message, Info
+        local function Check(Params, Key, Hwid)
+            local Info = {
+                Key = Key,
+                Hwid = Hwid
+            }
+
+            if type(Params.Validate) == "function" then
+                local Ran, Ok, Message, Extra = pcall(Params.Validate, Key, Hwid)
+
+                if not Ran then
+                    warn(Ok)
+                    return "error", "The key could not be checked. Try again.", Info
+                end
+
+                if type(Extra) == "table" then
+                    for Name, Value in pairs(Extra) do
+                        Info[Name] = Value
+                    end
+                end
+
+                if type(Message) ~= "string" then
+                    Message = nil
+                end
+
+                Info.Message = Message
+
+                return Ok and "ok" or "bad", Message, Info
+            end
+
+            local LocalMessage
+
+            if type(Params.Keys) == "table" and #Params.Keys > 0 then
+                local Matched, Message, Extra = MatchLocal(Params.Keys, Key, Params.CaseSensitive ~= false, Hwid)
+
+                if Matched then
+                    if type(Extra) == "table" then
+                        for Name, Value in pairs(Extra) do
+                            Info[Name] = Value
+                        end
+                    end
+
+                    Info.Message = Message
+
+                    return "ok", Message, Info
+                end
+
+                LocalMessage = Message
+
+                if type(Params.Endpoint) ~= "string" or Params.Endpoint == "" then
+                    return "bad", Message, Info
+                end
+            end
+
+            if type(Params.Endpoint) == "string" and Params.Endpoint ~= "" then
+                local Status, Message = CheckRemote(Params, Key, Hwid, Info)
+
+                Info.Message = Message
+
+                if Status == "bad" and not Message then
+                    Message = LocalMessage or "That key is not valid."
+                end
+
+                return Status, Message, Info
+            end
+
+            return "bad", LocalMessage or "That key is not valid.", Info
+        end
+
+        local function MakeKeyButton(Parent, Connections, Rect, Text, Fill, TextColor, OnTap)
+            local Button = MakeFrame({
+                Parent = Parent,
+                Pos = UDim2.fromOffset(Rect.X, Rect.Y),
+                Size = UDim2.fromOffset(Rect.W, Rect.H),
+                Color = Fill,
+                Round = 8,
+                Clip = true,
+                Z = 202
+            })
+
+            Button:OnHover(function()
+                Button:Tween({ BackgroundColor3 = Fill == "Accent" and Library.Theme.Ripple or Library.Theme.Hover })
+            end, function()
+                Button:Tween({ BackgroundColor3 = Library.Theme[Fill] })
+            end)
+
+            local Label = MakeText({
+                Parent = Button.Instance,
+                Text = Text,
+                TextSize = 14,
+                Size = UDim2.new(1, 0, 1, 0),
+                Color = TextColor,
+                Align = Enum.TextXAlignment.Center,
+                Truncate = true,
+                Z = 203
+            })
+
+            local Hit = MakeButton({
+                Parent = Button.Instance,
+                Z = 206
+            })
+
+            table.insert(Connections, Hit:Connect("MouseButton1Down", OnTap))
+
+            return Label
+        end
+
+        local function CopyText(Text)
+            local Copy = setclipboard or toclipboard or set_clipboard
+
+            if type(Copy) ~= "function" then return false end
+
+            return pcall(Copy, Text)
+        end
+
+        Library.KeySystem = function(Self, Params)
+            Params = Params or { }
+
+            if Library.Unloaded or not Library.PopupHolder then return false end
+
+            local HasSource = type(Params.Validate) == "function"
+                or (type(Params.Keys) == "table" and #Params.Keys > 0)
+                or (type(Params.Endpoint) == "string" and Params.Endpoint ~= "")
+
+            if not HasSource then
+                warn("[Codexa] KeySystem needs Keys, Endpoint or Validate.")
+                return false
+            end
+
+            if Library.ActiveKeyWindow and not Library.ActiveKeyWindow.Closed then
+                warn("[Codexa] a key window is already open.")
+                return false
+            end
+
+            local Title = Params.Name or Params.Title or "Key system"
+            local Subtitle = Params.Subtitle or "Key required"
+            local Description = Params.Description or "Enter your key to continue."
+            local Icon = Params.Icon or "key-round"
+            local Wait = Params.Wait ~= false
+            local SaveKey = Params.SaveKey ~= false
+            local MaxAttempts = math.max(1, math.floor(tonumber(Params.MaxAttempts) or 5))
+            local Cooldown = math.max(1, tonumber(Params.Cooldown) or 30)
+            local Hwid = GetHwid()
+            local Path = SavePath(Params.SaveName or Title)
+
+            local Controller = { Closed = false }
+            local Result
+            local Closing = false
+            local Accepted = false
+            local Busy = false
+            local Connections = { }
+
+            function Controller:IsOpen()
+                return not Controller.Closed
+            end
+
+            -- the first answer is the final one: the callbacks run once, after the caller has been released
+            local function Finish(Success, Key, Info)
+                if Result then return end
+
+                Result = { Success, Key, Info }
+
+                if Success then
+                    Library.Key = Key
+                    Library.KeyVerified = true
+
+                    if Params.OnSuccess then
+                        task.defer(function()
+                            Library:SafeCall(Params.OnSuccess, Key, Info)
+                        end)
+                    end
+                elseif Params.OnClose then
+                    task.defer(function()
+                        Library:SafeCall(Params.OnClose)
+                    end)
+                end
+            end
+
+            local function Await()
+                while not Result and not Library.Unloaded do
+                    task.wait(0.05)
+                end
+
+                if not Result then return false end
+
+                return Result[1], Result[2], Result[3]
+            end
+
+            -- a key saved by an earlier run: checked without showing anything -------------------------------------
+            local StartMessage
+
+            local Saved = SaveKey and ReadSaved(Path) or nil
+
+            if Saved then
+                local Status, Message, Info = Check(Params, Saved, Hwid)
+
+                if Status == "ok" then
+                    Finish(true, Saved, Info)
+                    Controller.Closed = true
+
+                    if Params.Notify ~= false then
+                        Library:Notification({
+                            Name = "Welcome back",
+                            Description = "Your saved key was accepted.",
+                            Icon = "shield-check",
+                            Duration = 3
+                        })
+                    end
+
+                    if Wait then
+                        return Await()
+                    end
+
+                    return Controller
+                end
+
+                if Status == "bad" then
+                    ClearSaved(Path)
+
+                    if Message and Message ~= "That key is not valid." then
+                        StartMessage = Message
+                    else
+                        StartMessage = "Your saved key is no longer valid."
+                    end
+                else
+                    StartMessage = Message
+                end
+            end
+
+            -- window ----------------------------------------------------------------------------------------------
+            local W = 372
+            local Pad = 22
+            local Inner = W - Pad * 2
+            local BoxH = 40
+            local ButtonH = 38
+
+            local HasGet = type(Params.GetKeyLink) == "string" and Params.GetKeyLink ~= ""
+            local HasDiscord = type(Params.DiscordLink) == "string" and Params.DiscordLink ~= ""
+
+            local DescH = 0
+
+            if Description ~= "" then
+                DescH = math.ceil(MeasureText(Description, 14, Inner, UiFont).Y) + 4
+            end
+
+            local DescY = 76
+            local BoxY = DescY + (DescH > 0 and (DescH + 12) or 0)
+            local StatusY = BoxY + BoxH + 8
+            local VerifyY = StatusY + 20 + 6
+            local SecondY = VerifyY + ButtonH + 10
+            local H = ((HasGet or HasDiscord) and (SecondY + ButtonH) or (VerifyY + ButtonH)) + Pad
+
+            local ShiftUp = 0
+
+            -- full-screen layer under the card: it takes the taps and clicks meant for whatever is behind it
+            local Backdrop = MakeFrame({
+                Parent = Library.PopupHolder.Instance,
+                Size = UDim2.fromOffset(0, 0),
+                Raw = Color3.new(0, 0, 0),
+                Alpha = 0.45,
+                Z = 200
+            })
+
+            Backdrop.Instance.Active = true
+
+            local Card = MakeFrame({
+                Parent = Backdrop.Instance,
+                Size = UDim2.fromOffset(W, H),
+                Color = "Section",
+                Round = 14,
+                Z = 201
+            })
+
+            Library:Create("UIStroke", {
+                Parent = Card.Instance,
+                Color = Library.Theme.Light,
+                Thickness = 1
+            }):AddToTheme({ Color = "Light" })
+
+            MakeAccentShadow(Card.Instance, UDim2.fromOffset(0, 6), UDim.new(0, 26), 0.8)
+
+            -- the window is placed by hand (like Library:Dialog) because the UI scale also scales a full-size frame
+            local function Place(Extra)
+                local PScale = Library:GetScreenScale()
+                local Viewport = workspace.CurrentCamera.ViewportSize
+
+                return UDim2.fromOffset(
+                    Viewport.X / (2 * PScale) - W / 2,
+                    Viewport.Y / (2 * PScale) - H / 2 + (Extra or 0) - ShiftUp
+                )
+            end
+
+            local function Layout()
+                local PScale = Library:GetScreenScale()
+                local Viewport = workspace.CurrentCamera.ViewportSize
+
+                Backdrop.Instance.Size = UDim2.fromOffset(Viewport.X / PScale, Viewport.Y / PScale)
+                Card.Instance.Position = Place(0)
+            end
+
+            -- header
+            local Tinted = type(Icon) == "string" and not string.find(Icon, "://", 1, true) and not string.match(Icon, "^%d+$")
+
+            local Tile = MakeFrame({
+                Parent = Card.Instance,
+                Pos = UDim2.fromOffset(Pad, 20),
+                Size = UDim2.fromOffset(38, 38),
+                Color = "AccentSoft",
+                Round = 10,
+                Z = 202
+            })
+
+            MakeImage({
+                Parent = Tile.Instance,
+                Icon = Icon,
+                Pos = UDim2.fromOffset(9, 9),
+                Size = UDim2.fromOffset(20, 20),
+                Color = Tinted and "Accent" or nil,
+                Raw = (not Tinted) and Color3.new(1, 1, 1) or nil,
+                Fit = true,
+                Z = 203
+            })
+
+            MakeText({
+                Parent = Card.Instance,
+                Text = Title,
+                TextSize = 17,
+                Bold = true,
+                Pos = UDim2.fromOffset(Pad + 50, 21),
+                Size = UDim2.new(1, -(Pad * 2 + 50 + 34), 0, 20),
+                Color = "Text",
+                Truncate = true,
+                Z = 202
+            })
+
+            MakeText({
+                Parent = Card.Instance,
+                Text = Subtitle,
+                TextSize = 13,
+                Pos = UDim2.fromOffset(Pad + 50, 41),
+                Size = UDim2.new(1, -(Pad * 2 + 50 + 34), 0, 16),
+                Color = "DimText",
+                Truncate = true,
+                Z = 202
+            })
+
+            if DescH > 0 then
+                local Body = MakeText({
+                    Parent = Card.Instance,
+                    Text = Description,
+                    TextSize = 14,
+                    Pos = UDim2.fromOffset(Pad, DescY),
+                    Size = UDim2.fromOffset(Inner, DescH),
+                    Color = "DimText",
+                    Wrap = true,
+                    Z = 202
+                })
+
+                Body.Instance.TextYAlignment = Enum.TextYAlignment.Top
+            end
+
+            -- input box
+            local Box = MakeFrame({
+                Parent = Card.Instance,
+                Pos = UDim2.fromOffset(Pad, BoxY),
+                Size = UDim2.fromOffset(Inner, BoxH),
+                Color = "Element",
+                Round = 8,
+                Clip = true,
+                Z = 202
+            })
+
+            local Focused = false
+
+            local BoxStroke = Library:Create("UIStroke", {
+                Parent = Box.Instance,
+                Color = Library.Theme.Light,
+                Thickness = 1
+            })
+
+            BoxStroke:AddToTheme({
+                Color = function()
+                    return Focused and Library.Theme.Accent or Library.Theme.Light
+                end
+            })
+
+            MakeImage({
+                Parent = Box.Instance,
+                Icon = "key-round",
+                Pos = UDim2.fromOffset(12, 12),
+                Size = UDim2.fromOffset(16, 16),
+                Fit = true,
+                Z = 203
+            })
+
+            local ReadClipboard = getclipboard or fromclipboard
+            local HasPaste = type(ReadClipboard) == "function"
+
+            local Input = MakeInput({
+                Parent = Box.Instance,
+                Placeholder = Params.Placeholder or "Paste your key here",
+                Pos = UDim2.fromOffset(38, 0),
+                Size = UDim2.new(1, -(38 + (HasPaste and 46 or 12)), 1, 0),
+                TextSize = 15,
+                Z = 203
+            })
+
+            -- status line under the box: grey hint, green when accepted, red when not
+            local StatusKind = "hint"
+
+            local function StatusColor()
+                if StatusKind == "error" then return DialogDanger end
+                if StatusKind == "ok" then return KeyGreen end
+
+                return Library.Theme.DimText
+            end
+
+            local Status = MakeText({
+                Parent = Card.Instance,
+                Text = "",
+                TextSize = 13,
+                Pos = UDim2.fromOffset(Pad, StatusY),
+                Size = UDim2.fromOffset(Inner, 20),
+                Color = "DimText",
+                Truncate = true,
+                Z = 202
+            })
+
+            Status:ChangeItemTheme({ TextColor3 = StatusColor })
+
+            local function SetStatus(Kind, Text)
+                StatusKind = Kind
+                Status.Instance.Text = Text or ""
+                Status:Tween({ TextColor3 = StatusColor() })
+            end
+
+            local function Shake()
+                Library:Thread(function()
+                    local Base = Place(0)
+                    local Info = TweenInfo.new(0.05, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+                    for _, Offset in ipairs({ -9, 8, -6, 4, 0 }) do
+                        if Closing then return end
+
+                        Card:Tween({ Position = UDim2.fromOffset(Base.X.Offset + Offset, Base.Y.Offset) }, Info)
+                        task.wait(0.05)
+                    end
+                end)
+            end
+
+            local function Cleanup()
+                pcall(function()
+                    Library.TouchShields[Backdrop.Instance] = nil
+
+                    for Index = #Library.TouchButtons, 1, -1 do
+                        local Data = Library.TouchButtons[Index]
+
+                        if not Data.Instance or Data.Instance:IsDescendantOf(Backdrop.Instance) then
+                            table.remove(Library.TouchButtons, Index)
+                        end
+                    end
+
+                    for _, Connection in ipairs(Connections) do
+                        Connection:Disconnect()
+                    end
+
+                    Backdrop.Instance:Destroy()
+                end)
+
+                Controller.Closed = true
+
+                if Library.ActiveKeyWindow == Controller then
+                    Library.ActiveKeyWindow = nil
+                end
+            end
+
+            local function CloseWindow(Delay)
+                if Closing then return end
+
+                Closing = true
+
+                task.delay(Delay or 0, function()
+                    Backdrop:FadeDescendants(false)
+                    Card:Tween({ Position = Place(10) })
+
+                    task.delay(Library.Animation.Time + 0.15, Cleanup)
+                end)
+            end
+
+            function Controller:Close()
+                if Closing then return end
+
+                CloseWindow(0)
+                Finish(false)
+            end
+
+            -- the X button: closes the window and, unless UnloadOnClose = false, removes the library with it
+            local function Dismiss()
+                if Closing or Accepted then return end
+
+                CloseWindow(0)
+                Finish(false)
+
+                if Params.UnloadOnClose ~= false then
+                    task.delay(Library.Animation.Time + 0.2, function()
+                        Library:Unload()
+                    end)
+                end
+            end
+
+            local VerifyLabel
+            local Attempts = 0
+            local LockedUntil = 0
+
+            local function SetBusy(State)
+                Busy = State
+
+                if VerifyLabel then
+                    VerifyLabel.Instance.Text = State and "Checking..." or "Verify key"
+                end
+            end
+
+            local function Submit()
+                if Closing or Busy or Accepted then return end
+
+                local Key = Trim(Input.Instance.Text)
+
+                if Key == "" then
+                    SetStatus("error", "Enter your key first.")
+                    Shake()
+                    return
+                end
+
+                local Left = LockedUntil - os.clock()
+
+                if Left > 0 then
+                    SetStatus("error", "Too many attempts. Try again in " .. math.ceil(Left) .. "s.")
+                    Shake()
+                    return
+                end
+
+                SetBusy(true)
+                SetStatus("hint", "Checking your key...")
+
+                Library:Thread(function()
+                    local Ran, Outcome, Message, Info = pcall(Check, Params, Key, Hwid)
+
+                    if not Ran then
+                        warn(Outcome)
+                        Outcome, Message, Info = "error", "Something went wrong while checking the key.", { Key = Key, Hwid = Hwid }
+                    end
+
+                    if Closing then
+                        Busy = false
+                        return
+                    end
+
+                    SetBusy(false)
+
+                    if Outcome == "ok" then
+                        Accepted = true
+
+                        SetStatus("ok", Message or "Key accepted.")
+
+                        if SaveKey then
+                            WriteSaved(Path, Key)
+                        end
+
+                        task.wait(0.55)
+
+                        Finish(true, Key, Info)
+                        CloseWindow(0)
+                        return
+                    end
+
+                    if Outcome == "error" then
+                        SetStatus("error", Message or "The key could not be checked.")
+                        return
+                    end
+
+                    Attempts = Attempts + 1
+
+                    if Params.OnFail then
+                        task.defer(function()
+                            Library:SafeCall(Params.OnFail, Key, Message)
+                        end)
+                    end
+
+                    Shake()
+
+                    if Attempts >= MaxAttempts then
+                        Attempts = 0
+                        LockedUntil = os.clock() + Cooldown
+
+                        while not Closing do
+                            local Remaining = math.ceil(LockedUntil - os.clock())
+
+                            if Remaining <= 0 then break end
+
+                            SetStatus("error", "Too many attempts. Try again in " .. Remaining .. "s.")
+                            task.wait(0.25)
+                        end
+
+                        if not Closing then
+                            SetStatus("hint", "You can try again now.")
+                        end
+
+                        return
+                    end
+
+                    local AttemptsLeft = MaxAttempts - Attempts
+
+                    SetStatus("error", (Message or "That key is not valid.")
+                        .. " (" .. AttemptsLeft .. (AttemptsLeft == 1 and " try left)" or " tries left)"))
+                end)
+            end
+
+            -- X button
+            if Params.Closable ~= false then
+                local Close = MakeFrame({
+                    Parent = Card.Instance,
+                    Pos = UDim2.fromOffset(W - Pad - 26, 26),
+                    Size = UDim2.fromOffset(26, 26),
+                    Color = "Element",
+                    Round = 7,
+                    Z = 202
+                })
+
+                Close:OnHover(function()
+                    Close:Tween({ BackgroundColor3 = Library.Theme.Hover })
+                end, function()
+                    Close:Tween({ BackgroundColor3 = Library.Theme.Element })
+                end)
+
+                MakeImage({
+                    Parent = Close.Instance,
+                    Icon = "x",
+                    Pos = UDim2.fromOffset(6, 6),
+                    Size = UDim2.fromOffset(14, 14),
+                    Fit = true,
+                    Z = 203
+                })
+
+                local CloseHit = MakeButton({
+                    Parent = Close.Instance,
+                    Z = 206
+                })
+
+                table.insert(Connections, CloseHit:Connect("MouseButton1Down", Dismiss))
+            end
+
+            -- paste button (only where the executor can read the clipboard)
+            if HasPaste then
+                local Paste = MakeFrame({
+                    Parent = Box.Instance,
+                    Pos = UDim2.new(1, -37, 0.5, -13),
+                    Size = UDim2.fromOffset(26, 26),
+                    Color = "Light",
+                    Round = 6,
+                    Z = 203
+                })
+
+                Paste:OnHover(function()
+                    Paste:Tween({ BackgroundColor3 = Library.Theme.Hover })
+                end, function()
+                    Paste:Tween({ BackgroundColor3 = Library.Theme.Light })
+                end)
+
+                MakeImage({
+                    Parent = Paste.Instance,
+                    Icon = "clipboard-paste",
+                    Pos = UDim2.fromOffset(6, 6),
+                    Size = UDim2.fromOffset(14, 14),
+                    Fit = true,
+                    Z = 204
+                })
+
+                local PasteHit = MakeButton({
+                    Parent = Paste.Instance,
+                    Z = 207
+                })
+
+                table.insert(Connections, PasteHit:Connect("MouseButton1Down", function()
+                    local Ok, Text = pcall(ReadClipboard)
+
+                    if Ok and type(Text) == "string" and Trim(Text) ~= "" then
+                        Input.Instance.Text = Trim(Text)
+                        SetStatus("hint", "Pasted from the clipboard.")
+                    else
+                        SetStatus("error", "The clipboard is empty.")
+                    end
+                end))
+            end
+
+            -- verify + link buttons
+            VerifyLabel = MakeKeyButton(Card.Instance, Connections, {
+                X = Pad,
+                Y = VerifyY,
+                W = Inner,
+                H = ButtonH
+            }, "Verify key", "Accent", "Background", Submit)
+
+            local function CopyLink(Link, What)
+                if CopyText(Link) then
+                    SetStatus("hint", What .. " link copied. Open it in your browser.")
+                else
+                    SetStatus("hint", Link)
+                end
+            end
+
+            if HasGet and HasDiscord then
+                local Half = math.floor((Inner - 10) / 2)
+
+                MakeKeyButton(Card.Instance, Connections, {
+                    X = Pad,
+                    Y = SecondY,
+                    W = Half,
+                    H = ButtonH
+                }, "Get key", "Light", "Text", function()
+                    CopyLink(Params.GetKeyLink, "Key")
+                end)
+
+                MakeKeyButton(Card.Instance, Connections, {
+                    X = Pad + Half + 10,
+                    Y = SecondY,
+                    W = Inner - Half - 10,
+                    H = ButtonH
+                }, "Discord", "Light", "Text", function()
+                    CopyLink(Params.DiscordLink, "Discord")
+                end)
+            elseif HasGet or HasDiscord then
+                MakeKeyButton(Card.Instance, Connections, {
+                    X = Pad,
+                    Y = SecondY,
+                    W = Inner,
+                    H = ButtonH
+                }, HasGet and "Get key" or "Discord", "Light", "Text", function()
+                    if HasGet then
+                        CopyLink(Params.GetKeyLink, "Key")
+                    else
+                        CopyLink(Params.DiscordLink, "Discord")
+                    end
+                end)
+            end
+
+            -- events
+            table.insert(Connections, Input:Connect("Focused", function()
+                Focused = true
+                BoxStroke:Tween({ Color = Library.Theme.Accent })
+
+                -- on a phone the keyboard covers the lower half: lift the card above it
+                if IsMobile then
+                    local PScale = Library:GetScreenScale()
+
+                    ShiftUp = math.min(workspace.CurrentCamera.ViewportSize.Y / PScale * 0.22, 140)
+                    Card:Tween({ Position = Place(0) })
+                end
+            end))
+
+            table.insert(Connections, Input:Connect("FocusLost", function(Enter)
+                Focused = false
+                BoxStroke:Tween({ Color = Library.Theme.Light })
+
+                if IsMobile then
+                    ShiftUp = 0
+                    Card:Tween({ Position = Place(0) })
+                end
+
+                if Enter then
+                    Submit()
+                end
+            end))
+
+            table.insert(Connections, Library:Connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
+                task.wait()
+
+                if not Closing then
+                    Layout()
+                end
+            end))
+
+            table.insert(Connections, Library:Connect(Library.PopupScale.Instance:GetPropertyChangedSignal("Scale"), function()
+                if not Closing then
+                    Layout()
+                end
+            end))
+
+            -- open
+            Library.ActiveKeyWindow = Controller
+            Library.TouchShields[Backdrop.Instance] = 199
+
+            Layout()
+            Card.Instance.Position = Place(14)
+            Card:Tween({ Position = Place(0) })
+            Backdrop:FadeDescendants(true)
+
+            if StartMessage then
+                SetStatus("error", StartMessage)
+            end
+
+            if not IsMobile then
+                task.delay(Library.Animation.Time + 0.1, function()
+                    if not Closing then
+                        pcall(function()
+                            Input.Instance:CaptureFocus()
+                        end)
+                    end
+                end)
+            end
+
+            if Wait then
+                return Await()
+            end
+
+            return Controller
+        end
+    end
+
     Library.Notification = function(Self, Params)
         if Library.Silent then return end
 
