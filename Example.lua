@@ -1,4 +1,4 @@
-local Codexa = loadstring(game:HttpGet("https://raw.githubusercontent.com/Da7mu/Ui-Collection/refs/heads/main/Codexa%20Ui/Library.lua"))()
+local Codexa = loadstring(game:HttpGet("https://raw.githubusercontent.com/oxxsha/Codexa/refs/heads/main/Library.lua"))()
 
 local Window = Codexa:Window({
     Name = "Codexa",
