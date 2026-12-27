@@ -46,7 +46,7 @@ end
 
 local Window = Codexa:Window({
     Name = "Codexa",
-    Icon = "131901582122198",
+    Icon = "https://files.catbox.moe/z4qzy8.png" -- saved to Codexa/.assets/img/z4qzy8.png on first load,
     Accent = Color3.fromRGB(179, 165, 255)
 })
 
