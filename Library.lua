@@ -1,4 +1,4 @@
--- Codexa Library v1.7 (Config page: paste a shared config and press Import):
+-- Codexa Library v1.7 (Config page: Import box; the share icon now copies a CODEXA-... code instead of raw JSON):
 -- Codexa Library v1.6 (no floating buttons unless CodexaFloating = true):
 -- Codexa Library v1.5 (fast tab switching no longer overlaps pages):
 -- Codexa Library v1.4: fixed top-centre watermark (safe-area aware) that hides/shows the whole UI (window + pill + menu button) when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
@@ -6558,7 +6558,7 @@ local Library = { } do
 
         Items.PasteInput = MakeInput({
             Parent = Items.PasteBox.Instance,
-            Placeholder = "paste shared config",
+            Placeholder = "paste CODEXA code",
             Pos = UDim2.fromOffset(34, 0),
             Size = UDim2.new(1, -44, 1, 0),
             TextSize = 15,
@@ -6996,13 +6996,19 @@ local Library = { } do
             IconButton(-40, "share-2", function()
                 if setclipboard then
                     pcall(function()
-                        setclipboard(readfile(ConfigPath(Name)))
+                        local Raw = readfile(ConfigPath(Name))
+                        local Coded, Code = pcall(function()
+                            return Library:EncodeShare(Raw)
+                        end)
+
+                        -- the share code (CODEXA-...) is what gets copied; plain JSON only if encoding failed
+                        setclipboard(Coded and Code or Raw)
                     end)
                 end
 
                 Library:Notification({
                     Name = "Config copied",
-                    Description = "\"" .. Name .. "\" was copied to your clipboard.",
+                    Description = "\"" .. Name .. "\" was copied as a CODEXA code.",
                     Icon = "share-2"
                 })
             end)
@@ -7143,15 +7149,18 @@ local Library = { } do
         Items.ImportHit:Connect("MouseButton1Down", function()
             PlaySweep(Items.ImportSweep.Instance)
 
-            local Text = Items.PasteInput.Instance.Text
+            -- a share code is turned back into JSON first; plain JSON (older shares) still works as is
+            local Pasted = Items.PasteInput.Instance.Text
+            local Text = Library:DecodeShare(Pasted) or Pasted
+
             local Ok, Decoded = pcall(function()
                 return HttpService:JSONDecode(Text)
             end)
 
             if not Ok or type(Decoded) ~= "table" or Decoded[1] ~= nil or next(Decoded) == nil then
                 Library:Notification({
-                    Name = "Invalid config",
-                    Description = "Paste the full text copied with the share icon.",
+                    Name = "Invalid code",
+                    Description = "Paste the whole CODEXA code copied with the share icon.",
                     Icon = "triangle-alert"
                 })
 
@@ -7501,6 +7510,189 @@ local Library = { } do
         return Watermark
     end
 
+    -- share codes: a config is shared as "CODEXA-" followed by its JSON, compressed (LZW with growing code
+    -- width) and written as base64url. LoadConfig accepts a code as well as plain JSON.
+    do
+        local Prefix = "CODEXA-"
+        local Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        local MaxEntries = 4096
+
+        local CharToValue = { }
+        local ValueToChar = { }
+
+        for Index = 1, #Alphabet do
+            local Char = string.sub(Alphabet, Index, Index)
+            CharToValue[Char] = Index - 1
+            ValueToChar[Index - 1] = Char
+        end
+
+        -- bits used by the code at Index (0 based): enough for the largest code that can exist at that point
+        local function WidthAt(Index)
+            local Largest = math.min(255 + Index, MaxEntries - 1)
+            local Width = 8
+
+            while Largest >= 2 ^ Width do
+                Width = Width + 1
+            end
+
+            return Width
+        end
+
+        local function Compress(Input)
+            local Dict = { }
+
+            for Byte = 0, 255 do
+                Dict[string.char(Byte)] = Byte
+            end
+
+            local Next = 256
+            local Codes = { }
+            local Current = ""
+
+            for Index = 1, #Input do
+                local Char = string.sub(Input, Index, Index)
+                local Combined = Current .. Char
+
+                if Dict[Combined] then
+                    Current = Combined
+                else
+                    table.insert(Codes, Dict[Current])
+
+                    if Next < MaxEntries then
+                        Dict[Combined] = Next
+                        Next = Next + 1
+                    end
+
+                    Current = Char
+                end
+            end
+
+            if Current ~= "" then
+                table.insert(Codes, Dict[Current])
+            end
+
+            return Codes
+        end
+
+        local function Decompress(Codes)
+            if #Codes == 0 then return "" end
+
+            local Dict = { }
+
+            for Byte = 0, 255 do
+                Dict[Byte] = string.char(Byte)
+            end
+
+            local Next = 256
+            local Previous = Dict[Codes[1]]
+
+            if not Previous then return nil end
+
+            local Out = { Previous }
+
+            for Index = 2, #Codes do
+                local Code = Codes[Index]
+                local Entry = Dict[Code]
+
+                if not Entry then
+                    if Code ~= Next then return nil end
+                    Entry = Previous .. string.sub(Previous, 1, 1)
+                end
+
+                table.insert(Out, Entry)
+
+                if Next < MaxEntries then
+                    Dict[Next] = Previous .. string.sub(Entry, 1, 1)
+                    Next = Next + 1
+                end
+
+                Previous = Entry
+            end
+
+            return table.concat(Out)
+        end
+
+        local function Pack(Codes)
+            local Out = { }
+            local Acc = 0
+            local Bits = 0
+
+            for Position = 1, #Codes do
+                local Width = WidthAt(Position - 1)
+
+                Acc = Acc * 2 ^ Width + Codes[Position]
+                Bits = Bits + Width
+
+                while Bits >= 6 do
+                    local Shift = 2 ^ (Bits - 6)
+                    local Value = math.floor(Acc / Shift)
+
+                    Acc = Acc - Value * Shift
+                    Bits = Bits - 6
+                    table.insert(Out, ValueToChar[Value])
+                end
+            end
+
+            if Bits > 0 then
+                table.insert(Out, ValueToChar[Acc * 2 ^ (6 - Bits)])
+            end
+
+            return table.concat(Out)
+        end
+
+        local function Unpack(Text)
+            local Codes = { }
+            local Acc = 0
+            local Bits = 0
+            local Width = WidthAt(0)
+
+            for Index = 1, #Text do
+                local Value = CharToValue[string.sub(Text, Index, Index)]
+
+                if not Value then return nil end
+
+                Acc = Acc * 64 + Value
+                Bits = Bits + 6
+
+                while Bits >= Width do
+                    local Shift = 2 ^ (Bits - Width)
+                    local Code = math.floor(Acc / Shift)
+
+                    Acc = Acc - Code * Shift
+                    Bits = Bits - Width
+                    table.insert(Codes, Code)
+                    Width = WidthAt(#Codes)
+                end
+            end
+
+            return Codes
+        end
+
+        Library.EncodeShare = function(Self, Json)
+            return Prefix .. Pack(Compress(Json))
+        end
+
+        -- returns the JSON text inside a code, or nil when the text is not a (valid) code
+        Library.DecodeShare = function(Self, Code)
+            if type(Code) ~= "string" then return nil end
+
+            local Clean = string.gsub(Code, "%s", "")
+
+            if string.upper(string.sub(Clean, 1, #Prefix)) ~= Prefix then return nil end
+
+            local Ok, Result = pcall(function()
+                local Codes = Unpack(string.sub(Clean, #Prefix + 1))
+                return Codes and Decompress(Codes)
+            end)
+
+            if Ok and type(Result) == "string" then
+                return Result
+            end
+
+            return nil
+        end
+    end
+
     Library.GetConfig = function(Self, Created)
         local Config = { }
 
@@ -7528,6 +7720,9 @@ local Library = { } do
     end
 
     Library.LoadConfig = function(Self, Config)
+        -- accepts a share code (CODEXA-...) as well as plain JSON
+        Config = Library:DecodeShare(Config) or Config
+
         local Ok, Decoded = pcall(function()
             return HttpService:JSONDecode(Config)
         end)
