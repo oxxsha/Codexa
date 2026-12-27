@@ -195,6 +195,77 @@ local Library = { } do
         return Vector2.new(0, 0)
     end
 
+    -- A plain asset id is often a DECAL id: the Creator Store / Creator Hub page of an uploaded picture shows the decal's
+    -- id, while an ImageLabel needs the id of the image inside it (a decal id shows up as an empty icon). So every plain id
+    -- is checked once: if it turns out to be a decal, the image inside it is looked up and swapped in. Real image ids
+    -- are left as they are.
+    local DecalImages = { }
+    local DecalWaiting = { }
+
+    local function DecalToImage(Id)
+        local Url
+
+        pcall(function()
+            local Loaded = game:GetObjects("rbxassetid://" .. Id)
+            local First = Loaded and Loaded[1]
+
+            if First and (First:IsA("Decal") or First:IsA("Texture")) and First.Texture ~= "" then
+                Url = First.Texture
+            end
+        end)
+
+        if not Url then
+            -- no GetObjects in this executor: read the decal file itself, it names the image it points to
+            pcall(function()
+                local Raw = game:HttpGetAsync("https://assetdelivery.roblox.com/v1/asset/?id=" .. Id)
+
+                if string.find(string.sub(Raw, 1, 300), "<roblox", 1, true) then
+                    Url = string.match(Raw, "<url>(.-)</url>")
+                end
+            end)
+        end
+
+        if type(Url) ~= "string" or Url == "" then return nil end
+
+        local ImageId = string.match(Url, "id=(%d+)") or string.match(Url, "rbxassetid://(%d+)")
+
+        return ImageId and ("rbxassetid://" .. ImageId) or Url
+    end
+
+    local function FixDecalId(Object, Id)
+        local Known = DecalImages[Id]
+
+        if Known == false then return end
+
+        if Known then
+            Object.Image = Known
+            return
+        end
+
+        if DecalWaiting[Id] then
+            table.insert(DecalWaiting[Id], Object)
+            return
+        end
+
+        DecalWaiting[Id] = { Object }
+
+        task.spawn(function()
+            local Found = DecalToImage(Id)
+            local Waiting = DecalWaiting[Id]
+
+            DecalWaiting[Id] = nil
+            DecalImages[Id] = Found or false
+
+            if not Found then return end
+
+            for _, Waiter in Waiting do
+                pcall(function()
+                    Waiter.Image = Found
+                end)
+            end
+        end)
+    end
+
     local function ApplyIcon(Object, Icon)
         if not Icon then return end
 
@@ -203,6 +274,18 @@ local Library = { } do
         Object.Image = Image
         Object.ImageRectOffset = ToVector2(Offset)
         Object.ImageRectSize = ToVector2(Size)
+
+        local Id
+
+        if type(Icon) == "number" then
+            Id = tostring(Icon)
+        elseif type(Icon) == "string" then
+            Id = string.match(Icon, "^(%d+)$") or string.match(Icon, "^rbxassetid://(%d+)$")
+        end
+
+        if Id then
+            FixDecalId(Object, Id)
+        end
     end
 
     local function MeasureText(Text, Size, Width, FontFace)
