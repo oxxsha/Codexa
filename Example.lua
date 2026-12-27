@@ -19,7 +19,13 @@ local Lighting = game:GetService("Lighting")
 local Camera = workspace.CurrentCamera
 
 -- controls also run their callback once while they are being created, so the demo callbacks stay quiet
--- until the menu is fully built
+-- until the menu is fully built.
+--
+-- AutoSave: every control that has a Flag (plus the theme, UI scale and menu key) is saved silently on each
+-- change and restored the next time this script loads. While the saved values are being restored,
+-- Codexa.AutoLoading is true: callbacks that change the game check it so the restored value really takes
+-- effect, while the notifications / prints stay quiet.
+-- (getgenv().CodexaAutoSave = false before loading turns it off)
 local Ready = false
 
 local function Notify(Name, Description, Icon)
@@ -385,7 +391,7 @@ local FovSlider = Environment:Slider({
     Suffix = "°",
     Flag = "demo_fov",
     Callback = function(Value)
-        if Ready then Camera.FieldOfView = Value end
+        if Ready or Codexa.AutoLoading then Camera.FieldOfView = Value end
     end
 })
 
@@ -398,7 +404,7 @@ local TimeSlider = Environment:Slider({
     Suffix = "h",
     Flag = "demo_time",
     Callback = function(Value)
-        if Ready then Lighting.ClockTime = Value end
+        if Ready or Codexa.AutoLoading then Lighting.ClockTime = Value end
     end
 })
 
