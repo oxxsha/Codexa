@@ -1,4 +1,5 @@
--- Codexa Library v1.3: fixed top-centre watermark (safe-area aware) that hides/shows the whole UI (window + pill + menu button) when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
+-- Codexa Library v1.5 (fast tab switching no longer overlaps pages):
+-- Codexa Library v1.4: fixed top-centre watermark (safe-area aware) that hides/shows the whole UI (window + pill + menu button) when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
 if getgenv().codexa and getgenv().codexa.Unload then
     getgenv().codexa:Unload()
 end
@@ -3743,6 +3744,23 @@ local Library = { } do
             end
         end
 
+        -- only the current sub-tab's page may sit in the content area. Anything still fading out is
+        -- finished instantly, so a window-wide fade-in can never revive an old page on top of the new one
+        function Window:SettleInactive()
+            local Unused = Library.UnusedHolder.Instance
+
+            for _, Tab in Window.Tabs do
+                for _, Sub in Tab.Subs do
+                    local Shown = Window.Current == Tab and Tab.Current == Sub
+
+                    if not Shown and Sub.HideNow
+                    and (Sub.Active or Sub.Items.Page.Instance.Parent ~= Unused) then
+                        Sub:HideNow()
+                    end
+                end
+            end
+        end
+
         function Window:SetPill(Bool)
             Window.PillHidden = not Bool
 
@@ -3772,6 +3790,7 @@ local Library = { } do
             Items.Grip.Instance.Visible = Bool
 
             if Bool then
+                Window:SettleInactive()
                 Window:Dock(false)
                 Items.Main:FadeDescendants(true)
             else
@@ -3782,6 +3801,10 @@ local Library = { } do
 
         function Window:SetOpen(Bool)
             Window.IsOpen = Bool
+
+            if Bool then
+                Window:SettleInactive()
+            end
 
             if Bool and Window.BodyHidden then
                 Window.BodyHidden = false
@@ -4482,14 +4505,11 @@ local Library = { } do
                             if Data.Visible == false then continue end
 
                             task.delay(RowIndex * RowStep, function()
+                                if SubTab.ShowToken ~= Token or not SubTab.Active then return end
+
                                 local Home = UDim2.fromOffset(0, Data.Y)
 
                                 Data.Frame.Instance.Visible = true
-
-                                if SubTab.ShowToken ~= Token or not SubTab.Active then
-                                    Data.Frame.Instance.Position = Home
-                                    return
-                                end
 
                                 Data.Frame.Instance.Position = UDim2.fromOffset(RowSlide, Data.Y)
                                 Data.Move = Library:Tween({ Position = Home }, RowIn, Data.Frame.Instance)
@@ -4531,6 +4551,25 @@ local Library = { } do
 
                 if OnDone then Library:SafeCall(OnDone) end
             end)
+        end
+
+        -- finish a hide with no animation: the page leaves the content area immediately
+        function SubTab:HideNow()
+            SubTab.Active = false
+            SubTab.ShowToken += 1
+
+            StopRowTweens()
+            StopPageTween()
+
+            ForEachRow(function(Data)
+                Data.Frame:CancelFade()
+            end)
+
+            Items.Page:ResetFade()
+            CleanPage()
+
+            Items.Page.Instance.Visible = false
+            Items.Page.Instance.Parent = Library.UnusedHolder.Instance
         end
 
         function SubTab:SnapVisible()
