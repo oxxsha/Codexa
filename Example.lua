@@ -1,4 +1,7 @@
-local Codexa = loadstring(game:HttpGet("https://raw.githubusercontent.com/oxxsha/Codexa/refs/heads/main/Library.lua"))()
+-- Mobile-ready Library.lua: host the patched file yourself and swap the URL below,
+-- or load it from your executor workspace:  loadstring(readfile("Library.lua"))()
+-- (testing the phone layout on PC: set getgenv().CodexaForceMobile = true before loading)
+local Codexa = loadstring(game:HttpGet("https://raw.githubusercontent.com/Da7mu/Ui-Collection/refs/heads/main/Codexa%20Ui/Library.lua"))()
 
 local Window = Codexa:Window({
     Name = "Codexa",
@@ -44,7 +47,8 @@ local AimEnabled = AimMain:Toggle({
 
 AimEnabled:Keybind({
     Default = Enum.KeyCode.Q,
-    Flag = "aim_enabled_key"
+    Flag = "aim_enabled_key",
+    MobileButton = true -- shows a floating on-screen button on phones (optional, default off)
 })
 
 AimMain:Toggle({
@@ -503,7 +507,8 @@ Window:Watermark({
 
 Codexa:Notification({
     Name = "Codexa loaded",
-    Description = "Press G to toggle the menu.",
+    Description = Codexa.IsMobile and "Tap the floating button to open or close the menu."
+        or "Press G to toggle the menu.",
     Icon = "check",
     Duration = 6
 })

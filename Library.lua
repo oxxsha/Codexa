@@ -20,13 +20,35 @@ local Library = { } do
 
     local LocalPlayer = Players.LocalPlayer
     local GuiInset = GuiService:GetGuiInset().Y
-    local IsMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+    local ForceMobile = getgenv and getgenv().CodexaForceMobile
+    local IsMobile = ForceMobile == true
+    or (ForceMobile ~= false and UserInputService.TouchEnabled and not UserInputService.MouseEnabled)
 
     local GetHui = gethui or function()
         return cloneref(game:GetService("CoreGui"))
     end
 
     Library.Directory = "codexa"
+    Library.IsMobile = IsMobile
+
+    Library.GetSafeInsets = function(Self)
+        local Insets = { Left = 0, Right = 0, Top = 0, Bottom = 0 }
+
+        if not IsMobile then return Insets end
+
+        local Ok, Offsets = pcall(function()
+            return GuiService:GetSafeZoneOffsets()
+        end)
+
+        if Ok and type(Offsets) == "table" then
+            Insets.Left = math.clamp(tonumber(Offsets.left or Offsets.Left) or 0, 0, 120)
+            Insets.Right = math.clamp(tonumber(Offsets.right or Offsets.Right) or 0, 0, 120)
+            Insets.Top = math.clamp(tonumber(Offsets.top or Offsets.Top) or 0, 0, 120)
+            Insets.Bottom = math.clamp(tonumber(Offsets.bottom or Offsets.Bottom) or 0, 0, 120)
+        end
+
+        return Insets
+    end
     Library.ConfigFolder = "codexa/Configs"
     Library.AssetsFolder = "codexa/Assets"
 
@@ -771,8 +793,15 @@ local Library = { } do
         return 1
     end
 
-    local function IsOverObject(Object)
-        local Position = UserInputService:GetMouseLocation() - Vector2.new(0, GuiInset)
+    local function IsOverObject(Object, At)
+        local Position
+
+        if At then
+            Position = Vector2.new(At.X, At.Y)
+        else
+            Position = UserInputService:GetMouseLocation() - Vector2.new(0, GuiInset)
+        end
+
         local Corner = Object.AbsolutePosition
         local Size = Object.AbsoluteSize
 
@@ -782,15 +811,15 @@ local Library = { } do
         and Position.Y <= Corner.Y + Size.Y
     end
 
-    Library.IsMouseOverFrame = function(Self)
-        return IsOverObject(Self.Instance)
+    Library.IsMouseOverFrame = function(Self, At)
+        return IsOverObject(Self.Instance, At)
     end
 
-    local function IsOverAnyPopup()
+    local function IsOverAnyPopup(At)
         for Panel in Library.TouchShields do
             if not Panel.Parent then continue end
             if not Panel.Visible then continue end
-            if IsOverObject(Panel) then return true end
+            if IsOverObject(Panel, At) then return true end
         end
 
         return false
@@ -828,7 +857,7 @@ local Library = { } do
             local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
 
             if not IsClick and not IsTouch then return end
-            if IsOverAnyPopup() then return end
+            if IsOverAnyPopup(Input.Position) then return end
 
             Dragging = true
             DragStart = Input.Position
@@ -873,7 +902,7 @@ local Library = { } do
             pcall(coroutine.close, Thread)
         end
 
-        for _, Root in { Library.Holder, Library.PopupHolder, Library.UnusedHolder } do
+        for _, Root in { Library.Holder, Library.PopupHolder, Library.UnusedHolder, Library.MobileHolder } do
             if Root then Root.Instance:Destroy() end
         end
 
@@ -1174,8 +1203,11 @@ local Library = { } do
 
         if IsMobile and workspace.CurrentCamera then
             local Viewport = workspace.CurrentCamera.ViewportSize
-            local FitX = (Viewport.X * 0.94) / Library.WindowWidth
-            local FitY = (Viewport.Y * 0.9) / Library.WindowHeight
+            local Safe = Library:GetSafeInsets()
+            local AvailX = math.max(Viewport.X - Safe.Left - Safe.Right, 100)
+            local AvailY = math.max(Viewport.Y - Safe.Top - Safe.Bottom, 100)
+            local FitX = (AvailX * 0.96) / (Library.WindowWidth + 70)
+            local FitY = (AvailY * 0.92) / (Library.WindowHeight + 25)
             Scale = Scale * math.clamp(math.min(FitX, FitY), 0.3, 1)
         end
 
@@ -1240,6 +1272,20 @@ local Library = { } do
         UpdateScale()
     end)
 
+    local function IsShowing(Object)
+        local Current = Object
+
+        while Current and not Current:IsA("LayerCollector") do
+            if Current:IsA("GuiObject") and not Current.Visible then
+                return false
+            end
+
+            Current = Current.Parent
+        end
+
+        return Current ~= nil and Current:IsA("ScreenGui") and Current.Enabled
+    end
+
     local function PointInside(Position, Object)
         local Corner = Object.AbsolutePosition
         local Size = Object.AbsoluteSize
@@ -1285,6 +1331,7 @@ local Library = { } do
                 local Object = Data.Instance
                 if not Object or not Object.Visible then continue end
                 if not PointInside(Position, Object) then continue end
+                if not IsShowing(Object) then continue end
                 if Object.ZIndex < ShieldLevel then continue end
 
                 if not Best or Object.ZIndex >= Best.Instance.ZIndex then
@@ -1308,6 +1355,26 @@ local Library = { } do
     local function AttachDrag(Hit, Handlers)
         local Watcher
         local Active = false
+        local ActiveInput
+        local Pending
+        local Scroller
+        local ScrollWas = true
+
+        local function LockScroll(Bool)
+            if not IsMobile then return end
+
+            if Bool then
+                Scroller = Hit.Instance:FindFirstAncestorWhichIsA("ScrollingFrame")
+
+                if Scroller then
+                    ScrollWas = Scroller.ScrollingEnabled
+                    Scroller.ScrollingEnabled = false
+                end
+            elseif Scroller then
+                Scroller.ScrollingEnabled = ScrollWas
+                Scroller = nil
+            end
+        end
 
         Hit:Connect("InputBegan", function(Input)
             local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
@@ -1315,17 +1382,33 @@ local Library = { } do
 
             if not IsClick and not IsTouch then return end
 
-            Active = true
-            Handlers.OnGrab(Input)
+            if IsMobile and IsTouch then
+                -- wait to see if this is a horizontal drag (slider) or a vertical swipe (scroll)
+                Pending = { Input = Input, Origin = Input.Position }
+            else
+                Active = true
+                ActiveInput = Input
+                Handlers.OnGrab(Input)
+            end
 
             if Watcher then return end
 
             Watcher = Input.Changed:Connect(function()
                 if Input.UserInputState ~= Enum.UserInputState.End then return end
 
-                Active = false
+                if Pending and Pending.Input == Input then
+                    -- plain tap: set the value where the finger landed
+                    Pending = nil
+                    Handlers.OnGrab(Input)
 
-                if Handlers.OnRelease then Handlers.OnRelease() end
+                    if Handlers.OnRelease then Handlers.OnRelease() end
+                elseif Active then
+                    Active = false
+                    ActiveInput = nil
+                    LockScroll(false)
+
+                    if Handlers.OnRelease then Handlers.OnRelease() end
+                end
 
                 Watcher:Disconnect()
                 Watcher = nil
@@ -1336,7 +1419,27 @@ local Library = { } do
             local IsMove = Input.UserInputType == Enum.UserInputType.MouseMovement
             local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
 
-            if (IsMove or IsTouch) and Active then
+            if Pending and IsTouch and Input == Pending.Input then
+                local Delta = Input.Position - Pending.Origin
+                local AbsX = math.abs(Delta.X)
+                local AbsY = math.abs(Delta.Y)
+
+                if AbsX >= 6 and AbsX >= AbsY then
+                    Pending = nil
+                    Active = true
+                    ActiveInput = Input
+                    LockScroll(true)
+                    Handlers.OnGrab(Input)
+                elseif AbsY >= 8 then
+                    Pending = nil
+                end
+
+                return
+            end
+
+            if not Active then return end
+
+            if IsMove or (IsTouch and (ActiveInput == nil or Input == ActiveInput)) then
                 Handlers.OnMove(Input)
             end
         end)
@@ -1444,8 +1547,8 @@ local Library = { } do
             if not IsClick and not IsTouch then return end
             if not Popup.IsOpen then return end
             if Config.HoldOpen and Config.HoldOpen() then return end
-            if Frame:IsMouseOverFrame() then return end
-            if IsOverObject(GetAnchor()) then return end
+            if Frame:IsMouseOverFrame(Input.Position) then return end
+            if IsOverObject(GetAnchor(), Input.Position) then return end
 
             Popup:SetOpen(false)
         end)
@@ -2320,6 +2423,355 @@ local Library = { } do
         task.delay(Duration, Dismiss)
     end
 
+    Library.MobileHolder = nil
+    Library.MobileObjects = { }
+    Library.MobileToggleCount = 0
+    Library.MobileBindCount = 0
+
+    local MobileSize = 46
+    local MobileGap = 8
+
+    local function EnsureMobileHolder()
+        if Library.MobileHolder then return Library.MobileHolder end
+
+        Library.MobileHolder = Library:Create("ScreenGui", {
+            Parent = GetHui(),
+            Name = "\0",
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+            ResetOnSpawn = false,
+            IgnoreGuiInset = true,
+            DisplayOrder = 1002
+        })
+
+        return Library.MobileHolder
+    end
+
+    local function AnyWindowOpen()
+        for _, Window in Library.Windows do
+            if Window.IsOpen then return true end
+        end
+
+        return false
+    end
+
+    local function ShortLabel(Name)
+        Name = tostring(Name or "")
+
+        local Words = string.split(Name, " ")
+
+        if #Words > 1 then
+            local Letters = ""
+
+            for _, Word in Words do
+                if Word ~= "" and #Letters < 3 then
+                    Letters ..= string.upper(string.sub(Word, 1, 1))
+                end
+            end
+
+            if Letters ~= "" then return Letters end
+        end
+
+        return string.upper(string.sub(Name, 1, 3))
+    end
+
+    local function MakeFloatButton(Params)
+        local Holder = EnsureMobileHolder()
+
+        local Object = {
+            Visible = true,
+            Active = false,
+            Pos = Vector2.new(0, 0)
+        }
+
+        local Button = Library:Create("TextButton", {
+            Parent = Holder.Instance,
+            Name = "\0",
+            Text = "",
+            AutoButtonColor = false,
+            Size = UDim2.fromOffset(MobileSize, MobileSize),
+            BackgroundTransparency = 0.1,
+            BorderSizePixel = 0,
+            ZIndex = 2
+        })
+
+        Button:AddToTheme({
+            BackgroundColor3 = function()
+                return Object.Active and Library.Theme.AccentSoft or Library.Theme.Section
+            end
+        })
+
+        Corner(Button.Instance, MobileSize / 2)
+
+        local Stroke = Library:Create("UIStroke", {
+            Parent = Button.Instance,
+            Thickness = 1.5,
+            Transparency = 0.25,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        })
+
+        Stroke:AddToTheme({
+            Color = function()
+                return Object.Active and Library.Theme.Accent or Library.Theme.DimText
+            end
+        })
+
+        if Params.Icon then
+            MakeImage({
+                Parent = Button.Instance,
+                Icon = Params.Icon,
+                Anchor = Vector2.new(0.5, 0.5),
+                Pos = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(24, 24),
+                Color = "Text",
+                Z = 3
+            })
+        else
+            MakeText({
+                Parent = Button.Instance,
+                Text = Params.Label or "",
+                TextSize = 14,
+                Bold = true,
+                Size = UDim2.new(1, 0, 1, 0),
+                Color = "Text",
+                Align = Enum.TextXAlignment.Center,
+                Z = 3
+            })
+        end
+
+        if Params.Caption then
+            local Caption = MakeText({
+                Parent = Button.Instance,
+                Text = Params.Caption,
+                TextSize = 11,
+                Anchor = Vector2.new(0.5, 0),
+                Pos = UDim2.new(0.5, 0, 1, 3),
+                Size = UDim2.fromOffset(90, 14),
+                Color = "DimText",
+                Align = Enum.TextXAlignment.Center,
+                Truncate = true,
+                Z = 3
+            })
+
+            Caption.Instance.TextStrokeTransparency = 0.6
+        end
+
+        local function Clamp(Vec)
+            local Vp = workspace.CurrentCamera.ViewportSize
+
+            return Vector2.new(
+                math.clamp(Vec.X, 0, math.max(Vp.X - MobileSize, 0)),
+                math.clamp(Vec.Y, 0, math.max(Vp.Y - MobileSize, 0))
+            )
+        end
+
+        function Object:SetPosition(Vec)
+            Object.Pos = Clamp(Vec)
+            Button.Instance.Position = UDim2.fromOffset(Object.Pos.X, Object.Pos.Y)
+        end
+
+        function Object:Reset()
+            if Params.GetDefault then
+                Object:SetPosition(Params.GetDefault())
+            end
+        end
+
+        function Object:SetVisible(Bool)
+            Object.Visible = Bool and true or false
+            Button.Instance.Visible = Object.Visible
+        end
+
+        function Object:SetActive(Bool)
+            Object.Active = Bool and true or false
+
+            local Info = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+            Library:Tween({
+                BackgroundColor3 = Object.Active and Library.Theme.AccentSoft or Library.Theme.Section
+            }, Info, Button.Instance)
+
+            Library:Tween({
+                Color = Object.Active and Library.Theme.Accent or Library.Theme.DimText
+            }, Info, Stroke.Instance)
+        end
+
+        function Object:Destroy()
+            for Index, Value in Library.MobileObjects do
+                if Value == Object then
+                    table.remove(Library.MobileObjects, Index)
+                    break
+                end
+            end
+
+            Button.Instance:Destroy()
+        end
+
+        local Press
+
+        Library:Connect(Button.Instance.InputBegan, function(Input)
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+
+            if not IsTouch and not IsClick then return end
+            if Press then return end
+
+            local Drag = Params.CanDrag == nil or Params.CanDrag()
+
+            Press = {
+                Input = Input,
+                Origin = Input.Position,
+                Start = Object.Pos,
+                Moved = false,
+                Drag = Drag
+            }
+
+            if not Drag and Params.OnPress then
+                Library:SafeCall(Params.OnPress)
+            end
+
+            local Watch
+
+            Watch = Input.Changed:Connect(function()
+                if Input.UserInputState ~= Enum.UserInputState.End then return end
+
+                Watch:Disconnect()
+
+                local Done = Press
+                Press = nil
+
+                if not Done then return end
+
+                if Done.Drag then
+                    if not Done.Moved and Params.OnTap then
+                        Library:SafeCall(Params.OnTap)
+                    end
+                elseif Params.OnRelease then
+                    Library:SafeCall(Params.OnRelease)
+                end
+            end)
+        end)
+
+        Library:Connect(UserInputService.InputChanged, function(Input)
+            if not Press or not Press.Drag then return end
+
+            local Same = Input == Press.Input
+            or (Press.Input.UserInputType == Enum.UserInputType.MouseButton1
+            and Input.UserInputType == Enum.UserInputType.MouseMovement)
+
+            if not Same then return end
+
+            local Delta = Input.Position - Press.Origin
+
+            if not Press.Moved and Delta.Magnitude < 8 then return end
+
+            Press.Moved = true
+            Object:SetPosition(Vector2.new(Press.Start.X + Delta.X, Press.Start.Y + Delta.Y))
+        end)
+
+        Object:Reset()
+        table.insert(Library.MobileObjects, Object)
+
+        return Object
+    end
+
+    Library.ResetMobileLayout = function(Self)
+        for _, Object in Library.MobileObjects do
+            Object:Reset()
+        end
+    end
+
+    Library:Connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
+        task.wait()
+
+        for _, Object in Library.MobileObjects do
+            Object:SetPosition(Object.Pos)
+        end
+    end)
+
+    -- floating button that opens / closes a window (a phone has no menu key)
+    Library.MakeMobileToggle = function(Self, Window)
+        Library.MobileToggleCount += 1
+
+        local Index = Library.MobileToggleCount
+
+        local Float = MakeFloatButton({
+            Icon = Window.Icon,
+            GetDefault = function()
+                local Vp = workspace.CurrentCamera.ViewportSize
+                local Safe = Library:GetSafeInsets()
+
+                return Vector2.new(
+                    Safe.Left + 14 + (Index - 1) * (MobileSize + MobileGap),
+                    Vp.Y * 0.28
+                )
+            end,
+            OnTap = function()
+                Window:SetOpen(not Window.IsOpen)
+            end
+        })
+
+        Float:SetActive(Window.IsOpen)
+
+        return Float
+    end
+
+    -- on-screen stand-in for a keyboard keybind
+    Library.AddMobileBind = function(Self, Params)
+        Params = Params or { }
+
+        local Bind = { Visible = false }
+
+        if not IsMobile then
+            function Bind:SetVisible() end
+            function Bind:SetActive() end
+            function Bind:Destroy() end
+
+            return Bind
+        end
+
+        Library.MobileBindCount += 1
+
+        local Index = Library.MobileBindCount
+
+        local Float = MakeFloatButton({
+            Label = ShortLabel(Params.Name),
+            Caption = Params.Name,
+            GetDefault = function()
+                local Vp = workspace.CurrentCamera.ViewportSize
+                local Safe = Library:GetSafeInsets()
+                local Step = MobileSize + MobileGap + 14
+                local PerColumn = math.max(1, math.floor((Vp.Y * 0.6) / Step))
+                local Column = math.floor((Index - 1) / PerColumn)
+                local Row = (Index - 1) % PerColumn
+
+                return Vector2.new(
+                    Vp.X - Safe.Right - 14 - MobileSize - Column * (MobileSize + MobileGap),
+                    Vp.Y * 0.18 + Row * Step
+                )
+            end,
+            CanDrag = AnyWindowOpen,
+            OnPress = Params.OnPress,
+            OnRelease = Params.OnRelease
+        })
+
+        Float:SetVisible(Params.Visible == true)
+        Bind.Visible = Float.Visible
+
+        function Bind:SetVisible(Bool)
+            Float:SetVisible(Bool)
+            Bind.Visible = Float.Visible
+        end
+
+        function Bind:SetActive(Bool)
+            Float:SetActive(Bool)
+        end
+
+        function Bind:Destroy()
+            Float:Destroy()
+        end
+
+        return Bind
+    end
+
     Library.Window = function(Self, Params)
         Params = Params or { }
 
@@ -2758,7 +3210,7 @@ local Library = { } do
 
         MakeText({
             Parent = ProfilePanel.Instance,
-            Text = "Menu toggle",
+            Text = IsMobile and "Menu button" or "Menu toggle",
             TextSize = 14,
             Anchor = Vector2.new(0, 0.5),
             Pos = UDim2.new(0, 14, 0, 205),
@@ -2805,7 +3257,7 @@ local Library = { } do
 
         MakeText({
             Parent = KeyPanel.Instance,
-            Text = "Menu keybind",
+            Text = IsMobile and "Menu button" or "Menu keybind",
             TextSize = 12,
             Pos = UDim2.fromOffset(11, 8),
             Size = UDim2.fromOffset(KeyPanelW - 22, 14),
@@ -2826,7 +3278,7 @@ local Library = { } do
 
         local KeyText = MakeText({
             Parent = KeyBox.Instance,
-            Text = KeyName(Library.MenuKeybind),
+            Text = IsMobile and "Reset position" or KeyName(Library.MenuKeybind),
             TextSize = 13,
             Size = UDim2.new(1, 0, 1, 0),
             Color = "Text",
@@ -2875,6 +3327,19 @@ local Library = { } do
         end)
 
         KeyBoxHit:Connect("MouseButton1Click", function()
+            if IsMobile then
+                Library:ResetMobileLayout()
+                KeyText.Instance.Text = "Done!"
+
+                task.delay(1, function()
+                    if KeyText.Instance.Parent then
+                        KeyText.Instance.Text = "Reset position"
+                    end
+                end)
+
+                return
+            end
+
             if KeyState.Picking then return end
 
             KeyState.Picking = true
@@ -2997,11 +3462,16 @@ local Library = { } do
         function Window:Center()
             local CScale = Library:GetScreenScale()
             local Vp = workspace.CurrentCamera.ViewportSize
+            local Safe = Library:GetSafeInsets()
 
             Items.Root.Instance.Position = UDim2.fromOffset(
-                Vp.X / (2 * CScale) - RootW / 2,
-                Vp.Y / (2 * CScale) - RootH / 2
+                (Vp.X + Safe.Left - Safe.Right) / (2 * CScale) - RootW / 2,
+                (Vp.Y + Safe.Top - Safe.Bottom) / (2 * CScale) - RootH / 2
             )
+        end
+
+        if IsMobile then
+            Window:Center()
         end
 
         function Window:LayoutRail()
@@ -3047,6 +3517,10 @@ local Library = { } do
         function Window:SetOpen(Bool)
             Window.IsOpen = Bool
 
+            if Window.MobileToggle then
+                Window.MobileToggle:SetActive(Bool)
+            end
+
             if not Bool then
                 Library:CloseAllPopups()
             end
@@ -3061,6 +3535,10 @@ local Library = { } do
             else
                 Items.Root:FadeDescendants(Bool)
             end
+        end
+
+        if IsMobile then
+            Window.MobileToggle = Library:MakeMobileToggle(Window)
         end
 
         Library:Connect(UserInputService.InputBegan, function(Input, Processed)
@@ -4065,6 +4543,11 @@ local Library = { } do
             end
 
             Toggle.SetVisual(Toggle.Value, false)
+
+            if Toggle.MobileSync then
+                Toggle.MobileSync(Toggle.Value)
+            end
+
             Library:SafeCall(Toggle.Callback, Toggle.Value)
         end
 
@@ -4182,6 +4665,35 @@ local Library = { } do
                 Debounce = false
             }
 
+            Keybind.Mobile = Library:AddMobileBind({
+                Name = KParams.Name or Toggle.Name,
+                Visible = KParams.MobileButton == true,
+                OnPress = function()
+                    if Keybind.Mode == "Hold" then
+                        Toggle:Set(true)
+                    else
+                        Toggle:Set(not Toggle.Value)
+                    end
+                end,
+                OnRelease = function()
+                    if Keybind.Mode == "Hold" then
+                        Toggle:Set(false)
+                    end
+                end
+            })
+
+            if IsMobile then
+                Toggle.MobileSync = function(Value)
+                    Keybind.Mobile:SetActive(Value)
+                end
+
+                Keybind.Mobile:SetActive(Toggle.Value)
+            end
+
+            local function MobileLabel()
+                return Keybind.Mobile.Visible and "Button: ON" or "Button: OFF"
+            end
+
             local X = TakeSlot(20)
             local BindIcon, BindHit = SlotIcon(X, "command")
 
@@ -4267,10 +4779,16 @@ local Library = { } do
             local function SaveFlag()
                 if not Keybind.Flag then return end
 
-                Library.Flags[Keybind.Flag] = {
+                local Data = {
                     Key = Keybind.Key and tostring(Keybind.Key) or "None",
                     Mode = Keybind.Mode
                 }
+
+                if IsMobile then
+                    Data.Button = Keybind.Mobile.Visible
+                end
+
+                Library.Flags[Keybind.Flag] = Data
             end
 
             function Keybind:SetMode(Mode, Instant)
@@ -4285,7 +4803,7 @@ local Library = { } do
 
             function Keybind:Set(Key)
                 Keybind.Key = Key
-                PanelKey.Instance.Text = KeyName(Key)
+                PanelKey.Instance.Text = IsMobile and MobileLabel() or KeyName(Key)
                 Keybind.Picking = false
 
                 SaveFlag()
@@ -4309,6 +4827,13 @@ local Library = { } do
             end)
 
             KeyHit:Connect("MouseButton1Click", function()
+                if IsMobile then
+                    Keybind.Mobile:SetVisible(not Keybind.Mobile.Visible)
+                    PanelKey.Instance.Text = MobileLabel()
+                    SaveFlag()
+                    return
+                end
+
                 CaptureKey(Keybind, PanelKey.Instance, function(Key)
                     Keybind:Set(Key)
                 end)
@@ -4336,6 +4861,11 @@ local Library = { } do
                 Library.SetFlags[Keybind.Flag] = function(Value)
                     if type(Value) == "table" then
                         if Value.Mode then Keybind:SetMode(Value.Mode, true) end
+
+                        if Value.Button ~= nil and IsMobile then
+                            Keybind.Mobile:SetVisible(Value.Button)
+                        end
+
                         Value = Value.Key
                     end
 
@@ -5173,6 +5703,31 @@ local Library = { } do
             Items = { }
         }
 
+        Keybind.Mobile = Library:AddMobileBind({
+            Name = Keybind.Name,
+            Visible = Params.MobileButton == true,
+            OnPress = function()
+                Library:SafeCall(Keybind.Callback, Keybind.Key)
+            end
+        })
+
+        local function MobileLabel()
+            return Keybind.Mobile.Visible and "Button: ON" or "Button: OFF"
+        end
+
+        local function SaveKeyFlag()
+            if not Keybind.Flag then return end
+
+            if IsMobile then
+                Library.Flags[Keybind.Flag] = {
+                    Key = Keybind.Key and tostring(Keybind.Key) or "None",
+                    Button = Keybind.Mobile.Visible
+                }
+            else
+                Library.Flags[Keybind.Flag] = Keybind.Key and tostring(Keybind.Key) or "None"
+            end
+        end
+
         local Row = Section:AddRow(32, Keybind.Name)
         local Items = { Row = Row }
 
@@ -5265,12 +5820,10 @@ local Library = { } do
 
         function Keybind:Set(Key)
             Keybind.Key = Key
-            PanelKey.Instance.Text = KeyName(Key)
+            PanelKey.Instance.Text = IsMobile and MobileLabel() or KeyName(Key)
             Keybind.Picking = false
 
-            if Keybind.Flag then
-                Library.Flags[Keybind.Flag] = Key and tostring(Key) or "None"
-            end
+            SaveKeyFlag()
         end
 
         function Keybind:Get()
@@ -5303,6 +5856,13 @@ local Library = { } do
         end)
 
         KeyHit:Connect("MouseButton1Click", function()
+            if IsMobile then
+                Keybind.Mobile:SetVisible(not Keybind.Mobile.Visible)
+                PanelKey.Instance.Text = MobileLabel()
+                SaveKeyFlag()
+                return
+            end
+
             CaptureKey(Keybind, PanelKey.Instance, function(Key)
                 Keybind:Set(Key)
             end)
@@ -5319,6 +5879,14 @@ local Library = { } do
 
         if Keybind.Flag then
             Library.SetFlags[Keybind.Flag] = function(Value)
+                if type(Value) == "table" then
+                    if Value.Button ~= nil and IsMobile then
+                        Keybind.Mobile:SetVisible(Value.Button)
+                    end
+
+                    Value = Value.Key
+                end
+
                 Keybind:Set(ParseKey(Value))
             end
         end
