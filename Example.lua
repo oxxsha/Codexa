@@ -457,13 +457,23 @@ local Settings = Window:Tab({
     Icon = "settings"
 })
 
--- ThemeConfig builds the whole config + theme page: save/load/delete configs and recolor the menu
+-- ThemeConfig builds the whole config + theme page: save/load/delete configs and recolor the menu.
+-- Share icon on a config row = copies a share code ("CODEXA-...") to the clipboard.
+-- Import box (paste the code, press Import) = applies a shared config; type a name in the box above
+-- first and it is also saved into the list under that name. Plain JSON is accepted there too.
 local Config = Settings:SubTab({
     Name = "Config",
     Icon = "save"
 })
 
-Config:ThemeConfig({ })
+local ConfigPage = Config:ThemeConfig({ })
+
+-- the same import from code, e.g. to ship a default config inside the script:
+--
+-- local Shared = "CODEXA-..."                                -- a share code, or plain JSON wrapped in [=[ ]=]
+-- Codexa:LoadConfig(Shared)                                  -- applies the values (returns false if it is broken)
+-- writefile("codexa/Configs/Default.json", Codexa:DecodeShare(Shared) or Shared)  -- optional: list it on the Config page (files hold JSON)
+-- ConfigPage:Refresh()                                       -- re-reads the config folder
 
 local Developer = Settings:SubTab({
     Name = "Developer",
