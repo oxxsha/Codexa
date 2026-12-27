@@ -3680,6 +3680,11 @@ local Library = { } do
 
             Window.BodyHidden = not Bool
 
+            -- window hidden: every tab collapses to its icon, window shown: active tab shows its label again
+            if Window.Current then
+                Window.Current:SetVisual(Bool)
+            end
+
             if Profile.IsOpen then Profile:SetOpen(false) end
             Library:CloseAllPopups()
 
@@ -3697,6 +3702,10 @@ local Library = { } do
             if Bool and Window.BodyHidden then
                 Window.BodyHidden = false
                 Items.Main.Instance.Visible = true
+
+                if Window.Current then
+                    Window.Current:SetVisual(true)
+                end
             end
 
             if Window.MobileToggle then
