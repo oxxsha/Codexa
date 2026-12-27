@@ -7183,31 +7183,48 @@ local Library = { } do
 
             Items.PasteInput.Instance.Text = ""
 
-            -- a name in the box above also saves the import into the list (the pasted text is stored as is,
-            -- so creator and date stay the original ones)
-            local Name = string.gsub(Items.NameInput.Instance.Text, "[^%w _%-]", "")
+            -- the import is also saved into the list, stored as the pasted JSON so creator and date stay the
+            -- original ones. Name: the box above when filled, otherwise "Imported <creator>"; numbered if taken.
+            local Name
             local Saved = false
-            local Taken = false
 
-            if Name ~= "" and writefile then
-                if isfile and isfile(ConfigPath(Name)) then
-                    Taken = true
-                else
-                    writefile(ConfigPath(Name), Text)
+            if writefile then
+                local Base = string.gsub(Items.NameInput.Instance.Text, "[^%w _%-]", "")
+                Base = string.match(Base, "^%s*(.-)%s*$")
+
+                if Base == "" then
+                    local Creator = ""
+
+                    if type(Decoded.__creator) == "string" then
+                        Creator = string.match(string.gsub(Decoded.__creator, "[^%w _%-]", ""), "^%s*(.-)%s*$")
+                    end
+
+                    Base = Creator ~= "" and ("Imported " .. Creator) or "Imported"
+                end
+
+                Base = string.sub(Base, 1, 30)
+                Name = Base
+
+                local Count = 1
+
+                while isfile and Count < 1000 and isfile(ConfigPath(Name)) do
+                    Count = Count + 1
+                    Name = Base .. " " .. Count
+                end
+
+                if pcall(writefile, ConfigPath(Name), Text) then
+                    Saved = true
                     Items.NameInput.Instance.Text = ""
                     Config.Selected = Name
                     RefreshList()
                     ShowInfo(Name)
-                    Saved = true
                 end
             end
 
             local Description = "All values from the pasted config were applied."
 
             if Saved then
-                Description = "Applied and saved as \"" .. Name .. "\"."
-            elseif Taken then
-                Description = "Applied, but \"" .. Name .. "\" already exists so it was not saved."
+                Description = "Applied and saved to the list as \"" .. Name .. "\"."
             end
 
             Library:Notification({
