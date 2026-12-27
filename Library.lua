@@ -1,4 +1,4 @@
--- Codexa Library v1.3: draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
+-- Codexa Library v1.3: fixed top-centre watermark that hides/shows the pill when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
 if getgenv().codexa and getgenv().codexa.Unload then
     getgenv().codexa:Unload()
 end
@@ -3743,6 +3743,13 @@ local Library = { } do
             end
         end
 
+        function Window:SetPill(Bool)
+            Window.PillHidden = not Bool
+
+            Library:CloseAllPopups()
+            Items.Rail:FadeDescendants(Bool)
+        end
+
         function Window:SetBody(Bool)
             if Window.BodyHidden == (not Bool) then return end
 
@@ -7208,7 +7215,50 @@ local Library = { } do
             end
         end)
 
-        Items.Bar:MakeDraggable()
+        -- permanent at the top centre (not draggable); a tap hides / shows the floating pill
+        Items.Bar.Instance.Active = true
+        Library.PillHidden = false
+
+        local function TogglePill()
+            Library.PillHidden = not Library.PillHidden
+
+            for _, Window in Library.Windows do
+                if Window.SetPill then
+                    Window:SetPill(not Library.PillHidden)
+                end
+            end
+
+            Items.Icon.Instance.ImageColor3 = Library.PillHidden and Library.Theme.DimIcon or Color3.new(1, 1, 1)
+        end
+
+        local LastToggle = 0
+
+        Library:Connect(Items.Bar.Instance.InputBegan, function(Input)
+            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+            if not IsClick and not IsTouch then return end
+
+            local Start = Vector2.new(Input.Position.X, Input.Position.Y)
+
+            local Watch
+            Watch = Input.Changed:Connect(function()
+                if Input.UserInputState ~= Enum.UserInputState.End then return end
+
+                Watch:Disconnect()
+
+                local Now = os.clock()
+                local End = Vector2.new(Input.Position.X, Input.Position.Y)
+
+                if (End - Start).Magnitude > 12 then return end
+                if not IsOverObject(Items.Bar.Instance, Input.Position) then return end
+                if Now - LastToggle < 0.25 then return end
+
+                LastToggle = Now
+                TogglePill()
+            end)
+        end)
+
         Library.WatermarkBar = Items.Bar
 
         local Watermark = { Instance = Items.Bar.Instance }
