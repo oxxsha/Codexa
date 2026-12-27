@@ -2,6 +2,7 @@
 --
 -- Loading: Library.lua from your executor workspace is used when it exists, otherwise the URL below.
 -- (testing the phone layout on PC: set getgenv().CodexaForceMobile = true before loading)
+-- The window position (PC) is remembered between sessions together with the other AutoSave values.
 -- The menu is hidden / shown by tapping the bar at the top centre; there are no floating buttons.
 
 local LIBRARY_URL = "https://raw.githubusercontent.com/oxxsha/Codexa/refs/heads/main/Library.lua"
@@ -45,7 +46,7 @@ end
 
 local Window = Codexa:Window({
     Name = "Codexa",
-    Icon = "128056142918696",
+    Icon = "128760981289740",
     Accent = Color3.fromRGB(179, 165, 255)
 })
 
@@ -198,6 +199,29 @@ Buttons:Button({
     Callback = function()
         Note:SetTitle("Rewritten")
         Note:SetContent("SetTitle and SetContent changed this at " .. os.date("%H:%M:%S") .. ".")
+    end
+})
+
+-- Dialog is a small confirm box: Title, Content, Icon, ConfirmText / CancelText, and Danger = true for a red confirm
+-- button. Closing it any other way (tap outside, Escape) counts as cancel. The Unload button, "Reset settings" and
+-- deleting a config in the library all use it too.
+Buttons:Button({
+    Name = "Show a confirm dialog",
+    Callback = function()
+        Codexa:Dialog({
+            Title = "Delete everything?",
+            Content = "This is only a demo, nothing is deleted. Danger = true gives the confirm button its red color.",
+            Icon = "trash-2",
+            ConfirmText = "Delete",
+            CancelText = "Keep it",
+            Danger = true,
+            OnConfirm = function()
+                Notify("Dialog", "You pressed Delete.", "check")
+            end,
+            OnCancel = function()
+                Notify("Dialog", "Cancelled.", "x")
+            end
+        })
     end
 })
 
@@ -505,6 +529,24 @@ Flags:Button({
         print("single dropdown:", Codexa.Flags.demo_drop_single)
         print("range:", Codexa.Flags.demo_range and Codexa.Flags.demo_range[1], Codexa.Flags.demo_range and Codexa.Flags.demo_range[2])
         Notify("Flags printed", "Open the developer console (F9) to see them.", "terminal")
+    end
+})
+
+-- the same thing the "Reset settings" button in the profile menu does: every Flag control goes back to the value it was
+-- created with, plus theme, UI scale, menu key and window position
+Flags:Button({
+    Name = "Reset all settings",
+    Callback = function()
+        Codexa:Dialog({
+            Title = "Reset settings?",
+            Content = "Every option goes back to its default. Saved configs are not touched.",
+            Icon = "triangle-alert",
+            ConfirmText = "Reset",
+            Danger = true,
+            OnConfirm = function()
+                Codexa:ResetSettings()
+            end
+        })
     end
 })
 
