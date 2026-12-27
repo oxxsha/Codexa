@@ -1,8 +1,3 @@
--- Codexa Library v1.8 (AutoSave: every setting, the theme, UI scale and menu key are saved silently on each change and restored on the next load):
--- Codexa Library v1.7 (Config page: Import box; the share icon now copies a CODEXA-... code instead of raw JSON):
--- Codexa Library v1.6 (no floating buttons unless CodexaFloating = true):
--- Codexa Library v1.5 (fast tab switching no longer overlaps pages):
--- Codexa Library v1.4: fixed top-centre watermark (safe-area aware) that hides/shows the whole UI (window + pill + menu button) when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
 if getgenv().codexa and getgenv().codexa.Unload then
     getgenv().codexa:Unload()
 end
@@ -229,7 +224,9 @@ local Library = { } do
     end
 
     Library.__index = Library
-    Library.Version = "1.3"
+    Library.Version = "1.4"
+    -- the logo shown on the window, the watermark bar and the phone button when a script does not pass its own Icon
+    Library.DefaultIcon = "128760981289740"
     Library.WindowWidth = 716
     Library.WindowHeight = 540
 
@@ -342,6 +339,8 @@ local Library = { } do
 
     Library.Flags = { }
     Library.SetFlags = { }
+    -- callbacks run after Library:ResetSettings() so pages can redraw themselves (scale slider, theme page, ...)
+    Library.ResetHooks = { }
     Library.Connections = { }
     Library.Threads = { }
     Library.ThemingStuff = { }
@@ -2274,6 +2273,289 @@ local Library = { } do
         return Input.KeyCode == Key or Input.UserInputType == Key
     end
 
+    -- Codexa:Dialog({ ... }) is a small modal confirm box.
+    --   Title, Content, Icon       what it says (Icon is a lucide name or an asset id)
+    --   ConfirmText, CancelText    button labels ("Confirm" / "Cancel" by default)
+    --   Danger = true              red confirm button, for things that cannot be undone
+    --   ShowCancel = false         only the confirm button (a plain "OK" box)
+    --   OnConfirm, OnCancel        callbacks; closing it any other way (tap outside, Escape, menu key) counts as cancel
+    -- returns a handle with :Close(), :IsOpen() and .Resolved
+    local DialogDanger = Color3.fromRGB(235, 87, 87)
+
+    Library.Dialog = function(Self, Params)
+        Params = Params or { }
+
+        if Library.Unloaded or not Library.PopupHolder then return end
+
+        -- one dialog at a time: a second call while one is open is ignored, so a double tap cannot stack them
+        if Library.ActiveDialog and not Library.ActiveDialog.Resolved then
+            return Library.ActiveDialog
+        end
+
+        local Title = Params.Title or Params.Name or "Are you sure?"
+        local Content = Params.Content or Params.Description or ""
+        local Danger = Params.Danger == true
+        local Icon = Params.Icon or (Danger and "triangle-alert" or "info")
+        local ConfirmText = Params.ConfirmText or "Confirm"
+        local CancelText = Params.CancelText or "Cancel"
+        local ShowCancel = Params.ShowCancel ~= false
+        local OnConfirm = Params.OnConfirm or Params.Callback
+        local OnCancel = Params.OnCancel
+        local Tone = Danger and DialogDanger or Library.Theme.Accent
+
+        local W = 310
+        local Pad = 20
+        local ButtonH = 34
+        local Bounds = Vector2.new(0, 0)
+
+        if Content ~= "" then
+            Bounds = MeasureText(Content, 14, W - Pad * 2, UiFont)
+        end
+
+        local ButtonsY = Content ~= "" and math.ceil(54 + Bounds.Y + 18) or 56
+        local H = ButtonsY + ButtonH + Pad
+
+        local Dialog = { Resolved = false }
+        local State = { IsOpen = false, Debounce = false }
+        local Connections = { }
+        local OpenedAt = 0
+
+        -- invisible full-screen layer under the box: it swallows the taps and clicks meant for the menu behind it
+        local Blocker = MakeFrame({
+            Parent = Library.PopupHolder.Instance,
+            Size = UDim2.new(1, 0, 1, 0),
+            Z = 89
+        })
+
+        Blocker.Instance.Active = true
+
+        local Frame = MakeFrame({
+            Parent = Library.UnusedHolder.Instance,
+            Size = UDim2.fromOffset(W, H),
+            Color = "Section",
+            Round = 12,
+            Z = 90
+        })
+
+        Frame.Instance.Visible = false
+
+        Library:Create("UIStroke", {
+            Parent = Frame.Instance,
+            Color = Library.Theme.Element,
+            Thickness = 1
+        }):AddToTheme({ Color = "Element" })
+
+        MakeImage({
+            Parent = Frame.Instance,
+            Icon = Icon,
+            Pos = UDim2.fromOffset(Pad, 17),
+            Size = UDim2.fromOffset(20, 20),
+            Raw = Tone,
+            Fit = true,
+            Z = 91
+        })
+
+        MakeText({
+            Parent = Frame.Instance,
+            Text = Title,
+            TextSize = 16,
+            Bold = true,
+            Pos = UDim2.fromOffset(Pad + 30, 17),
+            Size = UDim2.new(1, -(Pad * 2 + 30), 0, 20),
+            Color = "Text",
+            Truncate = true,
+            Z = 91
+        })
+
+        if Content ~= "" then
+            local Body = MakeText({
+                Parent = Frame.Instance,
+                Text = Content,
+                TextSize = 14,
+                Pos = UDim2.fromOffset(Pad, 50),
+                Size = UDim2.new(1, -Pad * 2, 0, Bounds.Y + 4),
+                Color = "DimText",
+                Wrap = true,
+                Z = 91
+            })
+
+            Body.Instance.TextYAlignment = Enum.TextYAlignment.Top
+        end
+
+        local function MakeDialogButton(X, Width, Text, Fill, TextColor, OnTap)
+            local Themed = type(Fill) == "string"
+
+            local Button = MakeFrame({
+                Parent = Frame.Instance,
+                Pos = UDim2.fromOffset(X, ButtonsY),
+                Size = UDim2.fromOffset(Width, ButtonH),
+                Color = Themed and Fill or nil,
+                Raw = (not Themed) and Fill or nil,
+                Round = 7,
+                Clip = true,
+                Z = 91
+            })
+
+            local function Resting()
+                return Themed and Library.Theme[Fill] or Fill
+            end
+
+            local function Hovered()
+                if not Themed then return Fill:Lerp(Color3.new(1, 1, 1), 0.14) end
+                if Fill == "Accent" then return Library.Theme.Ripple end
+
+                return Library.Theme.Hover
+            end
+
+            Button:OnHover(function()
+                Button:Tween({ BackgroundColor3 = Hovered() })
+            end, function()
+                Button:Tween({ BackgroundColor3 = Resting() })
+            end)
+
+            MakeText({
+                Parent = Button.Instance,
+                Text = Text,
+                TextSize = 14,
+                Size = UDim2.new(1, 0, 1, 0),
+                Color = TextColor,
+                Align = Enum.TextXAlignment.Center,
+                Truncate = true,
+                Z = 92
+            })
+
+            local Hit = MakeButton({
+                Parent = Button.Instance,
+                Z = 94
+            })
+
+            table.insert(Connections, Hit:Connect("MouseButton1Down", OnTap))
+
+            return Button
+        end
+
+        local function Place(Extra)
+            local PScale = Library:GetScreenScale()
+            local Viewport = workspace.CurrentCamera.ViewportSize
+
+            return UDim2.fromOffset(
+                Viewport.X / (2 * PScale) - W / 2,
+                Viewport.Y / (2 * PScale) - H / 2 + (Extra or 0)
+            )
+        end
+
+        -- whichever way the box closes, this runs once: it fires the matching callback and removes the box afterwards
+        local function Finish(Confirmed)
+            if Dialog.Resolved then return end
+            Dialog.Resolved = true
+
+            local Handler = Confirmed and OnConfirm or OnCancel
+
+            if Handler then
+                task.defer(function()
+                    Library:SafeCall(Handler)
+                end)
+            end
+        end
+
+        local function Cleanup()
+            pcall(function()
+                Library.TouchShields[Blocker.Instance] = nil
+
+                for Index = #Library.TouchButtons, 1, -1 do
+                    local Data = Library.TouchButtons[Index]
+
+                    if not Data.Instance or Data.Instance:IsDescendantOf(Frame.Instance) then
+                        table.remove(Library.TouchButtons, Index)
+                    end
+                end
+
+                for _, Connection in Connections do
+                    Connection:Disconnect()
+                end
+
+                Blocker.Instance:Destroy()
+                Frame.Instance:Destroy()
+            end)
+
+            if Library.ActiveDialog == Dialog then
+                Library.ActiveDialog = nil
+            end
+        end
+
+        State.OnState = function(Open)
+            if Open then return end
+
+            Finish(false)
+            task.delay(Library.Animation.Time + 0.2, Cleanup)
+        end
+
+        AttachPopup({
+            Popup = State,
+            Frame = Frame,
+            Level = 90,
+            GetAnchor = function()
+                return Frame.Instance
+            end,
+            Place = Place,
+            From = -10,
+            To = 0,
+            -- the tap that opened the box must not close it again straight away
+            HoldOpen = function()
+                return os.clock() - OpenedAt < 0.35
+            end
+        })
+
+        local Inner = W - Pad * 2
+
+        local function Confirm()
+            if Dialog.Resolved or State.Debounce then return end
+
+            Finish(true)
+            State:SetOpen(false)
+        end
+
+        local ConfirmFill = Danger and DialogDanger or "Accent"
+        local ConfirmTextColor = Danger and "Text" or "Background"
+
+        if ShowCancel then
+            local Half = math.floor((Inner - 10) / 2)
+
+            MakeDialogButton(Pad, Half, CancelText, "Light", "Text", function()
+                if Dialog.Resolved then return end
+
+                State:SetOpen(false)
+            end)
+
+            MakeDialogButton(Pad + Half + 10, Inner - Half - 10, ConfirmText, ConfirmFill, ConfirmTextColor, Confirm)
+        else
+            MakeDialogButton(Pad, Inner, ConfirmText, ConfirmFill, ConfirmTextColor, Confirm)
+        end
+
+        table.insert(Connections, Library:Connect(UserInputService.InputBegan, function(Input)
+            if Input.KeyCode ~= Enum.KeyCode.Escape then return end
+            if not State.IsOpen or Dialog.Resolved then return end
+
+            State:SetOpen(false)
+        end))
+
+        function Dialog:Close()
+            if State.IsOpen then State:SetOpen(false) end
+        end
+
+        function Dialog:IsOpen()
+            return State.IsOpen
+        end
+
+        Library.ActiveDialog = Dialog
+
+        Library.TouchShields[Blocker.Instance] = 89
+        OpenedAt = os.clock()
+        State:SetOpen(true)
+
+        return Dialog
+    end
+
     Library.Notification = function(Self, Params)
         if Library.Silent then return end
 
@@ -2819,7 +3101,7 @@ local Library = { } do
 
         local Window = {
             Name = Params.Name or "codexa",
-            Icon = Params.Icon or "layers",
+            Icon = Params.Icon or Library.DefaultIcon,
             IsOpen = true,
             Tabs = { },
             Current = nil,
@@ -2829,6 +3111,10 @@ local Library = { } do
             Col2X = Col2X,
             Items = { }
         }
+
+        if Params.Accent then
+            Library.ScriptAccent = Params.Accent
+        end
 
         if Params.Accent and not Library.AutoAccentLoaded then
             Library:SetAccent(Params.Accent)
@@ -3027,7 +3313,7 @@ local Library = { } do
 
         local ProfilePanel = MakeFrame({
             Parent = Library.UnusedHolder.Instance,
-            Size = UDim2.fromOffset(ProfileW, 272),
+            Size = UDim2.fromOffset(ProfileW, 306),
             Color = "Section",
             Round = 10,
             Z = 45
@@ -3396,43 +3682,73 @@ local Library = { } do
             end)
         end)
 
-        local UnloadButton = MakeFrame({
-            Parent = ProfilePanel.Instance,
-            Pos = UDim2.fromOffset(14, 236),
-            Size = UDim2.fromOffset(ProfileW - 28, 28),
-            Color = "Light",
-            Round = 6,
-            Clip = true,
-            Z = 46
-        })
+        local function ProfileButton(Y, Text, OnTap)
+            local Button = MakeFrame({
+                Parent = ProfilePanel.Instance,
+                Pos = UDim2.fromOffset(14, Y),
+                Size = UDim2.fromOffset(ProfileW - 28, 28),
+                Color = "Light",
+                Round = 6,
+                Clip = true,
+                Z = 46
+            })
 
-        MakeText({
-            Parent = UnloadButton.Instance,
-            Text = "Unload",
-            TextSize = 14,
-            Size = UDim2.new(1, 0, 1, 0),
-            Color = "Text",
-            Align = Enum.TextXAlignment.Center,
-            Z = 47
-        })
+            MakeText({
+                Parent = Button.Instance,
+                Text = Text,
+                TextSize = 14,
+                Size = UDim2.new(1, 0, 1, 0),
+                Color = "Text",
+                Align = Enum.TextXAlignment.Center,
+                Z = 47
+            })
 
-        local UnloadHit = MakeButton({
-            Parent = UnloadButton.Instance,
-            Z = 48
-        })
+            local Hit = MakeButton({
+                Parent = Button.Instance,
+                Z = 48
+            })
 
-        UnloadButton:OnHover(function()
-            UnloadButton:Tween({ BackgroundColor3 = Library.Theme.Hover })
-        end, function()
-            UnloadButton:Tween({ BackgroundColor3 = Library.Theme.Light })
+            Button:OnHover(function()
+                Button:Tween({ BackgroundColor3 = Library.Theme.Hover })
+            end, function()
+                Button:Tween({ BackgroundColor3 = Library.Theme.Light })
+            end)
+
+            Hit:Connect("MouseButton1Down", OnTap)
+
+            return Button
+        end
+
+        ProfileButton(236, "Reset settings", function()
+            Library:Dialog({
+                Title = "Reset settings?",
+                Content = "Every option, the theme, the UI scale, the menu key and the window position go back to their defaults. Saved configs are not touched.",
+                Icon = "triangle-alert",
+                ConfirmText = "Reset",
+                Danger = true,
+                OnConfirm = function()
+                    Library:ResetSettings()
+                end
+            })
         end)
 
-        UnloadHit:Connect("MouseButton1Down", function()
-            Window:SetOpen(false)
+        ProfileButton(270, "Unload", function()
+            Library:Dialog({
+                Title = "Unload Codexa?",
+                Content = Library.AutoSaveEnabled
+                    and "The menu closes and everything it switched on is turned off. Your settings are saved and come back next time."
+                    or "The menu closes and everything it switched on is turned off.",
+                Icon = "triangle-alert",
+                ConfirmText = "Unload",
+                Danger = true,
+                OnConfirm = function()
+                    Window:SetOpen(false)
 
-            task.delay(Library.Animation.Time + 0.12, function()
-                Library:Unload()
-            end)
+                    task.delay(Library.Animation.Time + 0.12, function()
+                        Library:Unload()
+                    end)
+                end
+            })
         end)
 
         local function ProfilePlace(Extra)
@@ -3518,6 +3834,11 @@ local Library = { } do
         end
 
         SyncScaleSlider()
+
+        table.insert(Library.ResetHooks, function()
+            SyncScaleSlider()
+            KeyText.Instance.Text = Floating and "Reset position" or KeyName(Library.MenuKeybind)
+        end)
 
         Library:Connect(Items.Grip.Instance.InputBegan, function(Input)
             local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
@@ -3639,6 +3960,24 @@ local Library = { } do
 
         if IsMobile then
             Window:Center()
+        end
+
+        -- the position the window had when the script was last unloaded (phones keep the window centered).
+        -- Stored as a share of the free screen space, so it still fits another screen size.
+        if not IsMobile and type(Library.AutoWindowPos) == "table" then
+            local Saved = Library.AutoWindowPos[tostring(#Library.Windows)]
+
+            if type(Saved) == "table" and tonumber(Saved.x) and tonumber(Saved.y) then
+                local CScale = Library:GetScreenScale()
+                local Vp = workspace.CurrentCamera.ViewportSize
+                local FreeX = math.max(Vp.X / CScale - RootW, 0)
+                local FreeY = math.max(Vp.Y / CScale - RootH, 0)
+
+                Items.Root.Instance.Position = UDim2.fromOffset(
+                    math.clamp(tonumber(Saved.x), 0, 1) * FreeX,
+                    math.clamp(tonumber(Saved.y), 0, 1) * FreeY
+                )
+            end
         end
 
         local function SetNow(Object, Properties)
@@ -3930,6 +4269,9 @@ local Library = { } do
         end)
 
         function Window:PlayIntro()
+            -- the box slides up 24 px while it fades in; a save taken in that moment would store the wrong spot
+            Window.IntroUntil = os.clock() + 0.6
+
             local Base = Items.Root.Instance.Position
             local Rise = TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
@@ -6897,6 +7239,11 @@ local Library = { } do
             end
         end
 
+        table.insert(Library.ResetHooks, function()
+            SelectPreset(PresetDots[1])
+            RefreshThemeUI()
+        end)
+
         local RefreshList
 
         local function AddRow(Index, Name)
@@ -7021,7 +7368,7 @@ local Library = { } do
                 })
             end)
 
-            IconButton(-14, "trash-2", function()
+            local function RemoveConfig()
                 if Data.Removing then return end
                 Data.Removing = true
 
@@ -7054,6 +7401,19 @@ local Library = { } do
                     local NewHeight = #Config.Rows * 52
                     Items.List.Instance.CanvasSize = UDim2.fromOffset(0, math.max(NewHeight - 8, 0))
                 end)
+            end
+
+            IconButton(-14, "trash-2", function()
+                if Data.Removing then return end
+
+                Library:Dialog({
+                    Title = "Delete config?",
+                    Content = "\"" .. Name .. "\" will be removed for good. This cannot be undone.",
+                    Icon = "trash-2",
+                    ConfirmText = "Delete",
+                    Danger = true,
+                    OnConfirm = RemoveConfig
+                })
             end)
 
             function Data:SetSelected(Active)
@@ -7315,7 +7675,7 @@ local Library = { } do
             return Library.WatermarkBar
         end
 
-        local Icon = Params.Icon or (Self and Self.Icon) or "layers"
+        local Icon = Params.Icon or (Self and Self.Icon) or Library.DefaultIcon
         local Items = { }
         local Order = 0
 
@@ -7863,6 +8223,44 @@ local Library = { } do
         local ApplyToken = 0
         local LastJson = nil
 
+        -- what every control held when it was created: Library:ResetSettings() puts these back
+        local Defaults = { }
+        local DefaultMenuKey = Library.MenuKeybind
+
+        local function DeepCopy(Value)
+            if type(Value) ~= "table" then return Value end
+
+            local Copy = { }
+
+            for Key, Inner in Value do
+                Copy[Key] = DeepCopy(Inner)
+            end
+
+            return Copy
+        end
+
+        local function CaptureDefault(Flag)
+            if type(Flag) ~= "string" or string.sub(Flag, 1, 2) == "__" then return end
+            if Defaults[Flag] ~= nil then return end
+
+            local Current = Library.Flags[Flag]
+
+            if Current ~= nil then
+                Defaults[Flag] = DeepCopy(Current)
+                return
+            end
+
+            -- a keybind on a toggle only fills its flag a moment after registering; the next step is still
+            -- earlier than the 0.15 s restore, so what is read then is the real default
+            task.defer(function()
+                if Defaults[Flag] ~= nil or Pending[Flag] then return end
+
+                if Library.Flags[Flag] ~= nil then
+                    Defaults[Flag] = DeepCopy(Library.Flags[Flag])
+                end
+            end)
+        end
+
         -- read what the previous session left behind ----------------------------------------------
         if Library.AutoSaveEnabled then
             local Ok, Decoded = pcall(function()
@@ -7924,9 +8322,46 @@ local Library = { } do
                     Library.MenuKeybind = Key
                 end
             end
+
+            -- window positions are applied when each window is created
+            if type(AutoData.__winpos) == "table" then
+                Library.AutoWindowPos = AutoData.__winpos
+            end
         end
 
         -- saving --------------------------------------------------------------------------------
+        -- where each window sits, as a share of the free screen space (0 = left / top edge, 1 = right / bottom edge)
+        local function CapturePositions()
+            if IsMobile then return nil end
+
+            local Out = nil
+            local Viewport = workspace.CurrentCamera.ViewportSize
+            local PScale = Library:GetScreenScale()
+
+            for Index, Window in Library.Windows do
+                local Root = Window.Items and Window.Items.Root
+
+                if not Root or not Root.Instance.Parent then continue end
+                -- while the body is folded into the pill, or while the intro slide plays, the root frame is not at its resting spot
+                if Window.BodyHidden or os.clock() < (Window.IntroUntil or 0) then continue end
+
+                local Pos = Root.Instance.Position
+                local Size = Root.Instance.Size
+                local FreeX = Viewport.X / PScale - Size.X.Offset
+                local FreeY = Viewport.Y / PScale - Size.Y.Offset
+
+                if FreeX <= 0 or FreeY <= 0 then continue end
+
+                Out = Out or { }
+                Out[tostring(Index)] = {
+                    x = math.clamp(Library:Round(Pos.X.Offset / FreeX, 0.0001), 0, 1),
+                    y = math.clamp(Library:Round(Pos.Y.Offset / FreeY, 0.0001), 0, 1)
+                }
+            end
+
+            return Out
+        end
+
         local function Snapshot()
             local Data = { }
 
@@ -7959,6 +8394,24 @@ local Library = { } do
             Data.__scale = Library.UserScale
             Data.__menukey = Library.MenuKeybind and Library.MenuKeybind.Name or nil
             Data.__version = Library.Version
+
+            local Positions = CapturePositions()
+
+            if Positions then
+                local Merged = { }
+
+                if type(Data.__winpos) == "table" then
+                    for Key, Value in Data.__winpos do
+                        Merged[Key] = Value
+                    end
+                end
+
+                for Key, Value in Positions do
+                    Merged[Key] = Value
+                end
+
+                Data.__winpos = Merged
+            end
 
             return Data
         end
@@ -8031,17 +8484,93 @@ local Library = { } do
             Library.Silent = false
         end
 
+        -- Library:ResetSettings() puts every control with a Flag back to the value it was created with, plus the theme,
+        -- accent, UI scale, menu key and window position. The reset is written to the AutoSave file right away.
+        Library.ResetSettings = function(Self)
+            if Library.Unloaded then return false end
+
+            Library:CloseAllPopups()
+
+            Library.Silent = true
+            Library.AutoLoading = true
+
+            local List = { }
+
+            for Flag in Defaults do
+                table.insert(List, Flag)
+            end
+
+            for _, Flag in List do
+                local SetFunction = Registered[Flag]
+                local Value = Defaults[Flag]
+
+                Pending[Flag] = nil
+
+                if type(SetFunction) == "function" and Value ~= nil and not SameValue(Library.Flags[Flag], Value) then
+                    pcall(function()
+                        local Fresh = DeepCopy(Value)
+
+                        if type(Fresh) == "table" and Fresh.__color then
+                            SetFunction(Color3.fromHex(Fresh.__color), Fresh.__alpha)
+                        else
+                            SetFunction(Fresh)
+                        end
+                    end)
+                end
+            end
+
+            pcall(function()
+                Library:SetTheme("Default")
+
+                if Library.ScriptAccent then
+                    Library:SetAccent(Library.ScriptAccent)
+                end
+
+                Library.MenuKeybind = DefaultMenuKey
+                Library:SetUIScale(1)
+            end)
+
+            for _, Window in Library.Windows do
+                if Window.Center then
+                    pcall(Window.Center, Window)
+                end
+            end
+
+            for _, Hook in Library.ResetHooks do
+                pcall(Hook)
+            end
+
+            Library.AutoLoading = false
+            Library.Silent = false
+
+            pcall(Library.AutoSaveNow, Library)
+
+            Library:Notification({
+                Name = "Settings reset",
+                Description = "Everything is back to its default.",
+                Icon = "check",
+                Duration = 3
+            })
+
+            return true
+        end
+
         -- every control registers a setter under its Flag when it is built; that is the moment to
         -- restore its saved value. The restore waits a beat so the whole script has finished
         -- building (callbacks that look at other controls then find them in place) ---------------
         for Flag, Function in Library.SetFlags do
             Registered[Flag] = Function
+            CaptureDefault(Flag)
         end
 
         Library.SetFlags = setmetatable({ }, {
             __index = Registered,
             __newindex = function(_, Flag, Function)
                 Registered[Flag] = Function
+
+                if type(Function) == "function" then
+                    CaptureDefault(Flag)
+                end
 
                 if not Library.AutoSaveEnabled then return end
                 if type(Function) ~= "function" then return end
