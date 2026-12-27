@@ -47,8 +47,7 @@ local AimEnabled = AimMain:Toggle({
 
 AimEnabled:Keybind({
     Default = Enum.KeyCode.Q,
-    Flag = "aim_enabled_key",
-    MobileButton = true -- shows a floating on-screen button on phones (optional, default off)
+    Flag = "aim_enabled_key"
 })
 
 AimMain:Toggle({
