@@ -226,7 +226,7 @@ local Library = { } do
     Library.__index = Library
     Library.Version = "1.4"
     -- the logo shown on the window, the watermark bar and the phone button when a script does not pass its own Icon
-    Library.DefaultIcon = "128760981289740"
+    Library.DefaultIcon = "131901582122198"
     Library.WindowWidth = 716
     Library.WindowHeight = 540
 
