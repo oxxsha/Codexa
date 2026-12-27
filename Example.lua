@@ -1,7 +1,7 @@
 -- Mobile-ready Library.lua: host the patched file yourself and swap the URL below,
 -- or load it from your executor workspace:  loadstring(readfile("Library.lua"))()
 -- (testing the phone layout on PC: set getgenv().CodexaForceMobile = true before loading)
-local Codexa = loadstring(game:HttpGet("https://raw.githubusercontent.com/Da7mu/Ui-Collection/refs/heads/main/Codexa%20Ui/Library.lua"))()
+local Codexa = loadstring(game:HttpGet("https://raw.githubusercontent.com/oxxsha/Codexa/refs/heads/main/Library.lua"))()
 
 local Window = Codexa:Window({
     Name = "Codexa",
