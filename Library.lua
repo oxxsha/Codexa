@@ -1,4 +1,4 @@
--- Codexa Library v1.2: bottom tab pill (gap from window), sub-tabs in top bar, resize grip, 75% mobile height, click an open tab twice to hide the window.
+-- Codexa Library v1.3: draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner.
 if getgenv().codexa and getgenv().codexa.Unload then
     getgenv().codexa:Unload()
 end
@@ -219,7 +219,7 @@ local Library = { } do
     end
 
     Library.__index = Library
-    Library.Version = "1.2"
+    Library.Version = "1.3"
     Library.WindowWidth = 716
     Library.WindowHeight = 540
 
@@ -3455,36 +3455,36 @@ local Library = { } do
             Profile:SetOpen(not Profile.IsOpen)
         end)
 
-        -- resize grip: drag the curved corner at the bottom-right of the window
+        -- resize grip: drag the curved arc at the bottom-right corner of the window
         Items.GripArc = MakeFrame({
-            Parent = Items.Main.Instance,
+            Parent = Items.Root.Instance,
             Pos = UDim2.fromOffset(W - 12, H - 12),
             Size = UDim2.fromOffset(1, 1),
-            Z = 29
+            Z = 30
         })
 
-        for Step = 0, 5 do
-            local A1 = math.rad(4 + Step * 15)
-            local A2 = math.rad(16 + Step * 15)
-            local X1, Y1 = math.cos(A1) * 8, math.sin(A1) * 8
-            local X2, Y2 = math.cos(A2) * 8, math.sin(A2) * 8
+        for Step = 0, 8 do
+            local A1 = math.rad(8 + Step * 8.2)
+            local A2 = math.rad(8 + Step * 8.2 + 9)
+            local X1, Y1 = math.cos(A1) * 24, math.sin(A1) * 24
+            local X2, Y2 = math.cos(A2) * 24, math.sin(A2) * 24
             local Seg = MakeFrame({
                 Parent = Items.GripArc.Instance,
                 Anchor = Vector2.new(0.5, 0.5),
                 Pos = UDim2.fromOffset((X1 + X2) / 2, (Y1 + Y2) / 2),
-                Size = UDim2.fromOffset(math.sqrt((X2 - X1) ^ 2 + (Y2 - Y1) ^ 2) + 0.8, 2),
+                Size = UDim2.fromOffset(math.sqrt((X2 - X1) ^ 2 + (Y2 - Y1) ^ 2) + 1, 3),
                 Color = "DimText",
-                Round = 1,
-                Z = 30
+                Round = 2,
+                Z = 31
             })
             Seg.Instance.Rotation = math.deg(math.atan2(Y2 - Y1, X2 - X1))
         end
 
         Items.Grip = MakeButton({
-            Parent = Items.Main.Instance,
-            Pos = UDim2.fromOffset(W - 34, H - 34),
-            Size = UDim2.fromOffset(34, 34),
-            Z = 31
+            Parent = Items.Root.Instance,
+            Pos = UDim2.fromOffset(W - 40, H - 40),
+            Size = UDim2.fromOffset(56, 56),
+            Z = 32
         })
 
         local Resizing = false
@@ -3608,6 +3608,8 @@ local Library = { } do
         table.insert(Library.Windows, Window)
 
         function Window:Center()
+            if Window.BodyHidden then return end
+
             local CScale = Library:GetScreenScale()
             local Vp = workspace.CurrentCamera.ViewportSize
             local Safe = Library:GetSafeInsets()
@@ -3637,10 +3639,22 @@ local Library = { } do
             local Info = Instant and TweenInfo.new(0)
             or TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 
-            Library:Tween({
-                Position = UDim2.fromOffset(NewX, RailY),
-                Size = UDim2.fromOffset(Target, RailH)
-            }, Info, Items.Rail.Instance)
+            Window.RailTargetX = NewX
+            Window.RailTargetW = Target
+
+            if Window.BodyHidden then
+                Items.Root.Instance.Size = UDim2.fromOffset(Target, RailH)
+
+                Library:Tween({
+                    Position = UDim2.fromOffset(0, 0),
+                    Size = UDim2.fromOffset(Target, RailH)
+                }, Info, Items.Rail.Instance)
+            else
+                Library:Tween({
+                    Position = UDim2.fromOffset(NewX, RailY),
+                    Size = UDim2.fromOffset(Target, RailH)
+                }, Info, Items.Rail.Instance)
+            end
 
             Window.RailRow.ScrollingEnabled = Overflow
             Window.RailRow.ScrollBarThickness = Overflow and 3 or 0
@@ -3675,6 +3689,32 @@ local Library = { } do
             Window:FitSubBar(Instant)
         end
 
+        -- while the window body is hidden the root shrinks to just the pill, so the pill can be
+        -- dragged anywhere (and clamped to the screen) on its own
+        function Window:Dock(Hidden)
+            local OffX = Window.RailTargetX or (RailCenterX - math.floor(RailMinW / 2))
+            local OffY = RailY
+            local Pos = Items.Root.Instance.Position
+
+            if Hidden then
+                Window.DockOff = Vector2.new(OffX, OffY)
+
+                Items.Root.Instance.Position = UDim2.fromOffset(Pos.X.Offset + OffX, Pos.Y.Offset + OffY)
+                Items.Root.Instance.Size = UDim2.fromOffset(Window.RailTargetW or RailMinW, RailH)
+                Items.Main.Instance.Position = UDim2.fromOffset(-OffX, -OffY)
+                Items.Rail.Instance.Position = UDim2.fromOffset(0, 0)
+            else
+                local Off = Window.DockOff or Vector2.new(OffX, OffY)
+
+                Items.Root.Instance.Position = UDim2.fromOffset(Pos.X.Offset - Off.X, Pos.Y.Offset - Off.Y)
+                Items.Root.Instance.Size = UDim2.fromOffset(RootW, RootH)
+                Items.Main.Instance.Position = UDim2.fromOffset(MainX, 0)
+                Window.DockOff = nil
+
+                Window:LayoutRail(true)
+            end
+        end
+
         function Window:SetBody(Bool)
             if Window.BodyHidden == (not Bool) then return end
 
@@ -3693,7 +3733,16 @@ local Library = { } do
                 Sub:SnapVisible()
             end
 
-            Items.Main:FadeDescendants(Bool)
+            Items.GripArc.Instance.Visible = Bool
+            Items.Grip.Instance.Visible = Bool
+
+            if Bool then
+                Window:Dock(false)
+                Items.Main:FadeDescendants(true)
+            else
+                Items.Main:FadeDescendants(false)
+                Window:Dock(true)
+            end
         end
 
         function Window:SetOpen(Bool)
@@ -3701,7 +3750,10 @@ local Library = { } do
 
             if Bool and Window.BodyHidden then
                 Window.BodyHidden = false
+                Window:Dock(false)
                 Items.Main.Instance.Visible = true
+                Items.GripArc.Instance.Visible = true
+                Items.Grip.Instance.Visible = true
 
                 if Window.Current then
                     Window.Current:SetVisual(true)
@@ -4017,24 +4069,55 @@ local Library = { } do
             Window:LayoutSubBar()
         end
 
-        Items.Hit:Connect("MouseButton1Down", function()
+        -- the pill can be dragged from any tab; a drag never counts as a tap
+        Window.Items.Root:MakeDraggable(Items.Hit.Instance)
+
+        local Pressed, PressPos, Moved = false, Vector2.zero, false
+
+        Library:Connect(Items.Hit.Instance.InputBegan, function(Input)
+            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+            if not IsClick and not IsTouch then return end
+
+            Pressed = true
+            Moved = false
+            PressPos = Vector2.new(Input.Position.X, Input.Position.Y)
+        end)
+
+        Library:Connect(UserInputService.InputChanged, function(Input)
+            if not Pressed then return end
+
+            local IsMove = Input.UserInputType == Enum.UserInputType.MouseMovement
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+            if not IsMove and not IsTouch then return end
+
+            if (Vector2.new(Input.Position.X, Input.Position.Y) - PressPos).Magnitude > 8 then
+                Moved = true
+            end
+        end)
+
+        Library:Connect(UserInputService.InputEnded, function(Input)
+            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+            if IsClick or IsTouch then
+                Pressed = false
+            end
+        end)
+
+        Items.Hit:Connect("MouseButton1Click", function()
+            if Moved then return end
+
             if Window.BodyHidden then
-                Tab.LastTap = nil
                 Tab:Select()
                 Window:SetBody(true)
-                return
-            end
-
-            local Now = os.clock()
-
-            if Tab.LastTap and Now - Tab.LastTap < 0.4 then
-                Tab.LastTap = nil
+            elseif Window.Current == Tab then
                 Window:SetBody(false)
-                return
+            else
+                Tab:Select()
             end
-
-            Tab.LastTap = Now
-            Tab:Select()
         end)
 
         table.insert(Window.Tabs, Tab)
