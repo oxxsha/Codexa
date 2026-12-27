@@ -46,7 +46,7 @@ end
 
 local Window = Codexa:Window({
     Name = "Codexa",
-    Icon = "128760981289740",
+    Icon = "131901582122198",
     Accent = Color3.fromRGB(179, 165, 255)
 })
 
