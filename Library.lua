@@ -1,4 +1,4 @@
--- Codexa Library v1.3: draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner.
+-- Codexa Library v1.3: draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
 if getgenv().codexa and getgenv().codexa.Unload then
     getgenv().codexa:Unload()
 end
@@ -3624,6 +3624,14 @@ local Library = { } do
             Window:Center()
         end
 
+        local function SetNow(Object, Properties)
+            for Property, Value in Properties do
+                Object[Property] = Value
+            end
+
+            Library:Tween(Properties, TweenInfo.new(0), Object)
+        end
+
         function Window:LayoutRail(Instant)
             if not Window.RailLayout then return end
 
@@ -3643,7 +3651,17 @@ local Library = { } do
             Window.RailTargetW = Target
 
             if Window.BodyHidden then
-                Items.Root.Instance.Size = UDim2.fromOffset(Target, RailH)
+                local OldW = Items.Root.Instance.Size.X.Offset
+                local Shift = (OldW - Target) / 2
+                local RootPos = Items.Root.Instance.Position
+                local MainPos = Items.Main.Instance.Position
+
+                SetNow(Items.Root.Instance, {
+                    Position = UDim2.fromOffset(RootPos.X.Offset + Shift, RootPos.Y.Offset),
+                    Size = UDim2.fromOffset(Target, RailH)
+                })
+
+                Items.Main.Instance.Position = UDim2.fromOffset(MainPos.X.Offset - Shift, MainPos.Y.Offset)
 
                 Library:Tween({
                     Position = UDim2.fromOffset(0, 0),
@@ -3692,24 +3710,34 @@ local Library = { } do
         -- while the window body is hidden the root shrinks to just the pill, so the pill can be
         -- dragged anywhere (and clamped to the screen) on its own
         function Window:Dock(Hidden)
-            local OffX = Window.RailTargetX or (RailCenterX - math.floor(RailMinW / 2))
-            local OffY = RailY
             local Pos = Items.Root.Instance.Position
+            local RailW = Window.RailTargetW or RailMinW
 
             if Hidden then
-                Window.DockOff = Vector2.new(OffX, OffY)
+                -- root shrinks to the pill; Main is shifted back so the (fading) window stays where it was
+                local OffX = RailCenterX - math.floor(RailW / 2)
 
-                Items.Root.Instance.Position = UDim2.fromOffset(Pos.X.Offset + OffX, Pos.Y.Offset + OffY)
-                Items.Root.Instance.Size = UDim2.fromOffset(Window.RailTargetW or RailMinW, RailH)
-                Items.Main.Instance.Position = UDim2.fromOffset(-OffX, -OffY)
-                Items.Rail.Instance.Position = UDim2.fromOffset(0, 0)
+                SetNow(Items.Root.Instance, {
+                    Position = UDim2.fromOffset(Pos.X.Offset + OffX, Pos.Y.Offset + RailY),
+                    Size = UDim2.fromOffset(RailW, RailH)
+                })
+
+                Items.Main.Instance.Position = UDim2.fromOffset(-OffX, -RailY)
+
+                SetNow(Items.Rail.Instance, {
+                    Position = UDim2.fromOffset(0, 0),
+                    Size = UDim2.fromOffset(RailW, RailH)
+                })
             else
-                local Off = Window.DockOff or Vector2.new(OffX, OffY)
+                -- the pill keeps its place on screen: it is always centred in the full root
+                local DockW = Items.Root.Instance.Size.X.Offset
 
-                Items.Root.Instance.Position = UDim2.fromOffset(Pos.X.Offset - Off.X, Pos.Y.Offset - Off.Y)
-                Items.Root.Instance.Size = UDim2.fromOffset(RootW, RootH)
+                SetNow(Items.Root.Instance, {
+                    Position = UDim2.fromOffset(Pos.X.Offset + DockW / 2 - RailCenterX, Pos.Y.Offset - RailY),
+                    Size = UDim2.fromOffset(RootW, RootH)
+                })
+
                 Items.Main.Instance.Position = UDim2.fromOffset(MainX, 0)
-                Window.DockOff = nil
 
                 Window:LayoutRail(true)
             end
