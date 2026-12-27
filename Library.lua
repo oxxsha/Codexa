@@ -1,3 +1,4 @@
+-- Codexa Library v1.8 (AutoSave: every setting, the theme, UI scale and menu key are saved silently on each change and restored on the next load):
 -- Codexa Library v1.7 (Config page: Import box; the share icon now copies a CODEXA-... code instead of raw JSON):
 -- Codexa Library v1.6 (no floating buttons unless CodexaFloating = true):
 -- Codexa Library v1.5 (fast tab switching no longer overlaps pages):
@@ -904,6 +905,13 @@ local Library = { } do
     end
 
     Library.Unload = function(Self)
+        -- last silent save so nothing changed in the final second is lost
+        if Library.AutoSaveNow then
+            pcall(Library.AutoSaveNow, Library)
+        end
+
+        Library.Unloaded = true
+
         for _, Connection in Library.Connections do
             pcall(function()
                 Connection:Disconnect()
@@ -2822,7 +2830,7 @@ local Library = { } do
             Items = { }
         }
 
-        if Params.Accent then
+        if Params.Accent and not Library.AutoAccentLoaded then
             Library:SetAccent(Params.Accent)
         end
 
@@ -7825,6 +7833,244 @@ local Library = { } do
             Library:PreloadAll()
         end
     end)
+
+    -- AutoSave ----------------------------------------------------------------------------------
+    -- Everything that is stored in Library.Flags (toggles, sliders, dropdowns, keybinds, colors, text),
+    -- plus the theme, accent, UI scale and menu key, is written to codexa/AutoSave.json a moment after
+    -- it changes and restored the next time the library loads. No notifications, no buttons.
+    --
+    --   getgenv().CodexaAutoSave = false          -- before loading: turn the whole feature off
+    --   getgenv().CodexaAutoSaveName = "MyScript" -- before loading: separate file per script (AutoSave_MyScript.json)
+    --   Library.AutoLoading                       -- true while the saved values are being applied, so a callback can
+    --                                                tell "restored" apart from "just created"
+    do
+        local AutoName = getgenv and getgenv().CodexaAutoSaveName
+        local AutoPath = Library.Directory .. "/AutoSave"
+            .. ((type(AutoName) == "string" and AutoName ~= "") and ("_" .. string.gsub(AutoName, "[^%w_%-]", "")) or "")
+            .. ".json"
+
+        local CanFiles = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+
+        Library.AutoSaveEnabled = CanFiles and not (getgenv and getgenv().CodexaAutoSave == false)
+        Library.AutoSavePath = AutoPath
+        Library.AutoLoading = false
+        Library.AutoAccentLoaded = false
+        Library.Unloaded = false
+
+        local AutoData = { }
+        local Registered = { }
+        local Pending = { }
+        local ApplyToken = 0
+        local LastJson = nil
+
+        -- read what the previous session left behind ----------------------------------------------
+        if Library.AutoSaveEnabled then
+            local Ok, Decoded = pcall(function()
+                if not isfile(AutoPath) then return nil end
+
+                return HttpService:JSONDecode(readfile(AutoPath))
+            end)
+
+            if Ok and type(Decoded) == "table" then
+                AutoData = Decoded
+            end
+        end
+
+        -- theme, accent, scale and menu key are applied right now, before any window exists, so the
+        -- menu opens already looking the way it was left (no flash of the default colors) ----------
+        if Library.AutoSaveEnabled then
+            local Themed = false
+
+            if type(AutoData.__theme) == "table" then
+                for Key, Hex in AutoData.__theme do
+                    if table.find(Library.ThemeKeys, Key) then
+                        local OkColor, Color = pcall(Color3.fromHex, Hex)
+
+                        if OkColor then
+                            Library.Theme[Key] = Color
+                            Themed = true
+                        end
+                    end
+                end
+            end
+
+            if type(AutoData.__accent) == "string" then
+                local OkColor, Color = pcall(Color3.fromHex, AutoData.__accent)
+
+                if OkColor then
+                    Library.Theme.Accent = Color
+                    Library.AutoAccentLoaded = true
+                    Themed = true
+                end
+            end
+
+            if Themed then
+                DeriveTheme()
+                Library.ThemeDirty = true
+            end
+
+            if tonumber(AutoData.__scale) then
+                pcall(function()
+                    Library:SetUIScale(math.clamp(tonumber(AutoData.__scale), 0.5, 1.5))
+                end)
+            end
+
+            if type(AutoData.__menukey) == "string" then
+                local OkKey, Key = pcall(function()
+                    return Enum.KeyCode[AutoData.__menukey]
+                end)
+
+                if OkKey and Key then
+                    Library.MenuKeybind = Key
+                end
+            end
+        end
+
+        -- saving --------------------------------------------------------------------------------
+        local function Snapshot()
+            local Data = { }
+
+            -- start from what is already stored, so values of controls this script did not create
+            -- this time (another feature, another game) are kept instead of being wiped
+            for Key, Value in AutoData do
+                Data[Key] = Value
+            end
+
+            for Flag, Value in Library.Flags do
+                -- a control that has just been created still holds its default; the stored value is
+                -- kept until it has been restored into it
+                if Pending[Flag] then continue end
+
+                if typeof(Value) == "Color3" then
+                    Data[Flag] = { __color = Value:ToHex() }
+                else
+                    Data[Flag] = Value
+                end
+            end
+
+            local ThemeColors = { }
+
+            for _, Key in Library.ThemeKeys do
+                ThemeColors[Key] = Library.Theme[Key]:ToHex()
+            end
+
+            Data.__accent = Library.Theme.Accent:ToHex()
+            Data.__theme = ThemeColors
+            Data.__scale = Library.UserScale
+            Data.__menukey = Library.MenuKeybind and Library.MenuKeybind.Name or nil
+            Data.__version = Library.Version
+
+            return Data
+        end
+
+        Library.AutoSaveNow = function(Self)
+            if not Library.AutoSaveEnabled then return false end
+
+            local Data = Snapshot()
+
+            local Ok, Json = pcall(function()
+                return HttpService:JSONEncode(Data)
+            end)
+
+            if not Ok or Json == LastJson then return false end
+
+            if pcall(writefile, AutoPath, Json) then
+                LastJson = Json
+                AutoData = Data
+                return true
+            end
+
+            return false
+        end
+
+        -- restoring -----------------------------------------------------------------------------
+        local function SameValue(A, B)
+            if A == B then return true end
+
+            if type(A) == "table" and type(B) == "table" then
+                local Ok, Result = pcall(function()
+                    return HttpService:JSONEncode(A) == HttpService:JSONEncode(B)
+                end)
+
+                return Ok and Result
+            end
+
+            return false
+        end
+
+        local function ApplyPending()
+            if Library.Unloaded then return end
+
+            local List = { }
+
+            for Flag in Pending do
+                table.insert(List, Flag)
+            end
+
+            Library.Silent = true
+            Library.AutoLoading = true
+
+            for _, Flag in List do
+                local SetFunction = Registered[Flag]
+                local Value = AutoData[Flag]
+
+                if SetFunction and Value ~= nil and not SameValue(Library.Flags[Flag], Value) then
+                    pcall(function()
+                        if type(Value) == "table" and Value.__color then
+                            SetFunction(Color3.fromHex(Value.__color), Value.__alpha)
+                        else
+                            SetFunction(Value)
+                        end
+                    end)
+                end
+
+                Pending[Flag] = nil
+            end
+
+            Library.AutoLoading = false
+            Library.Silent = false
+        end
+
+        -- every control registers a setter under its Flag when it is built; that is the moment to
+        -- restore its saved value. The restore waits a beat so the whole script has finished
+        -- building (callbacks that look at other controls then find them in place) ---------------
+        for Flag, Function in Library.SetFlags do
+            Registered[Flag] = Function
+        end
+
+        Library.SetFlags = setmetatable({ }, {
+            __index = Registered,
+            __newindex = function(_, Flag, Function)
+                Registered[Flag] = Function
+
+                if not Library.AutoSaveEnabled then return end
+                if type(Function) ~= "function" then return end
+                if type(Flag) ~= "string" or string.sub(Flag, 1, 2) == "__" then return end
+                if AutoData[Flag] == nil then return end
+
+                Pending[Flag] = true
+                ApplyToken += 1
+
+                local Token = ApplyToken
+
+                task.delay(0.15, function()
+                    if Token ~= ApplyToken then return end
+
+                    ApplyPending()
+                end)
+            end
+        })
+
+        if Library.AutoSaveEnabled then
+            Library:Thread(function()
+                while task.wait(1) do
+                    if Library.Unloaded then break end
+
+                    pcall(Library.AutoSaveNow, Library)
+                end
+            end)
+        end
+    end
 
     getgenv().codexa = Library
 end
