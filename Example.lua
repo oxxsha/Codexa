@@ -1,6 +1,7 @@
 -- Codexa example: a tour of every component the library offers, each one wired to something real.
 --
 -- Loading: Library.lua from your executor workspace is used when it exists, otherwise the URL below.
+-- (the key system lives in Library.lua: if you load it from the URL, upload the patched Library.lua to that repo first)
 -- (testing the phone layout on PC: set getgenv().CodexaForceMobile = true before loading)
 -- The window position (PC) is remembered between sessions together with the other AutoSave values.
 -- The menu is hidden / shown by tapping the bar at the top centre; there are no floating buttons.
@@ -14,6 +15,43 @@ if isfile and readfile and isfile("Library.lua") then
 else
     Codexa = loadstring(game:HttpGet(LIBRARY_URL))()
 end
+
+--------------------------------------------------------------------------------------------------
+-- Key system (runs first; the menu below is only built once a key has been accepted)
+--------------------------------------------------------------------------------------------------
+
+-- Codexa:KeySystem opens a key window and waits until it is answered:
+--   returns true, Key, Info when the key is accepted, false when the window is closed (the X button also
+--   unloads the library unless UnloadOnClose = false).
+-- A good key is saved to codexa/key_<Name>.txt, so the next run signs in without showing the window.
+-- Pick ONE way to check a key (or combine Keys + Endpoint):
+--   Keys      a list kept inside the script: "KEY", or { Key = "KEY", Expires = <os.time>, Hwid = "<device id>" }
+--   Endpoint  a link of your own key server, "{key}" and "{hwid}" are filled in; answer JSON { "valid": true } or "true"
+--   Validate  your own function(Key, Hwid) -> Ok, Message   (may make http calls)
+-- Keys inside the script can be read by anyone who has the script. For real protection use Endpoint / Validate and
+-- send the main script only after a good answer: loadstring(Info.Body)() (Info.Body is the raw server answer).
+local Verified, UsedKey, KeyInfo = Codexa:KeySystem({
+    Name = "Codexa",
+    Subtitle = "Key required",
+    Description = "Enter your key to unlock the menu. No key yet? Tap Get key and open the link in your browser.",
+    Icon = "key-round",
+
+    Keys = {
+        "CODEXA-FREE-2026",
+        { Key = "CODEXA-PRO-8431", Expires = os.time({ year = 2027, month = 6, day = 1 }) }
+    },
+
+    -- Endpoint = "https://your-server.com/verify?key={key}&hwid={hwid}",
+
+    GetKeyLink = "https://example.com/getkey",
+    DiscordLink = "https://discord.gg/yourinvite",
+
+    SaveKey = true,
+    MaxAttempts = 5,
+    Cooldown = 30
+})
+
+if not Verified then return end
 
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
@@ -46,7 +84,7 @@ end
 
 local Window = Codexa:Window({
     Name = "Codexa",
-    Icon = "https://files.catbox.moe/z4qzy8.png" -- saved to Codexa/.assets/img/z4qzy8.png on first load,
+    Icon = "https://files.catbox.moe/z4qzy8.png", -- saved to Codexa/.assets/img/z4qzy8.png on first load
     Accent = Color3.fromRGB(179, 165, 255)
 })
 
