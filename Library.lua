@@ -1,3 +1,4 @@
+-- Codexa Library v1.6 (no floating buttons unless CodexaFloating = true):
 -- Codexa Library v1.5 (fast tab switching no longer overlaps pages):
 -- Codexa Library v1.4: fixed top-centre watermark (safe-area aware) that hides/shows the whole UI (window + pill + menu button) when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
 if getgenv().codexa and getgenv().codexa.Unload then
@@ -32,6 +33,12 @@ local Library = { } do
 
     Library.Directory = "codexa"
     Library.IsMobile = IsMobile
+
+    -- draggable on-screen buttons (the round menu button and the keybind buttons) are off for now:
+    -- the bar at the top centre hides / shows the menu instead. To bring them back on a phone, set
+    -- getgenv().CodexaFloating = true before loading the library.
+    local Floating = IsMobile and (getgenv and getgenv().CodexaFloating == true) or false
+    Library.Floating = Floating
 
     Library.GetSafeInsets = function(Self)
         local Insets = { Left = 0, Right = 0, Top = 0, Bottom = 0 }
@@ -2727,7 +2734,7 @@ local Library = { } do
 
         local Bind = { Visible = false }
 
-        if not IsMobile then
+        if not Floating then
             function Bind:SetVisible() end
             function Bind:SetActive() end
             function Bind:Destroy() end
@@ -3222,7 +3229,7 @@ local Library = { } do
 
         MakeText({
             Parent = ProfilePanel.Instance,
-            Text = IsMobile and "Menu button" or "Menu toggle",
+            Text = Floating and "Menu button" or "Menu toggle",
             TextSize = 14,
             Anchor = Vector2.new(0, 0.5),
             Pos = UDim2.new(0, 14, 0, 205),
@@ -3269,7 +3276,7 @@ local Library = { } do
 
         MakeText({
             Parent = KeyPanel.Instance,
-            Text = IsMobile and "Menu button" or "Menu keybind",
+            Text = Floating and "Menu button" or "Menu keybind",
             TextSize = 12,
             Pos = UDim2.fromOffset(11, 8),
             Size = UDim2.fromOffset(KeyPanelW - 22, 14),
@@ -3290,7 +3297,7 @@ local Library = { } do
 
         local KeyText = MakeText({
             Parent = KeyBox.Instance,
-            Text = IsMobile and "Reset position" or KeyName(Library.MenuKeybind),
+            Text = Floating and "Reset position" or KeyName(Library.MenuKeybind),
             TextSize = 13,
             Size = UDim2.new(1, 0, 1, 0),
             Color = "Text",
@@ -3339,7 +3346,7 @@ local Library = { } do
         end)
 
         KeyBoxHit:Connect("MouseButton1Click", function()
-            if IsMobile then
+            if Floating then
                 Library:ResetMobileLayout()
                 KeyText.Instance.Text = "Done!"
 
@@ -3838,7 +3845,7 @@ local Library = { } do
             end
         end
 
-        if IsMobile then
+        if Floating then
             Window.MobileToggle = Library:MakeMobileToggle(Window)
         end
 
@@ -5067,7 +5074,7 @@ local Library = { } do
                 end
             })
 
-            if IsMobile then
+            if Floating then
                 Toggle.MobileSync = function(Value)
                     Keybind.Mobile:SetActive(Value)
                 end
@@ -5169,7 +5176,7 @@ local Library = { } do
                     Mode = Keybind.Mode
                 }
 
-                if IsMobile then
+                if Floating then
                     Data.Button = Keybind.Mobile.Visible
                 end
 
@@ -5188,7 +5195,7 @@ local Library = { } do
 
             function Keybind:Set(Key)
                 Keybind.Key = Key
-                PanelKey.Instance.Text = IsMobile and MobileLabel() or KeyName(Key)
+                PanelKey.Instance.Text = Floating and MobileLabel() or KeyName(Key)
                 Keybind.Picking = false
 
                 SaveFlag()
@@ -5212,7 +5219,7 @@ local Library = { } do
             end)
 
             KeyHit:Connect("MouseButton1Click", function()
-                if IsMobile then
+                if Floating then
                     Keybind.Mobile:SetVisible(not Keybind.Mobile.Visible)
                     PanelKey.Instance.Text = MobileLabel()
                     SaveFlag()
@@ -5247,7 +5254,7 @@ local Library = { } do
                     if type(Value) == "table" then
                         if Value.Mode then Keybind:SetMode(Value.Mode, true) end
 
-                        if Value.Button ~= nil and IsMobile then
+                        if Value.Button ~= nil and Floating then
                             Keybind.Mobile:SetVisible(Value.Button)
                         end
 
@@ -6103,7 +6110,7 @@ local Library = { } do
         local function SaveKeyFlag()
             if not Keybind.Flag then return end
 
-            if IsMobile then
+            if Floating then
                 Library.Flags[Keybind.Flag] = {
                     Key = Keybind.Key and tostring(Keybind.Key) or "None",
                     Button = Keybind.Mobile.Visible
@@ -6205,7 +6212,7 @@ local Library = { } do
 
         function Keybind:Set(Key)
             Keybind.Key = Key
-            PanelKey.Instance.Text = IsMobile and MobileLabel() or KeyName(Key)
+            PanelKey.Instance.Text = Floating and MobileLabel() or KeyName(Key)
             Keybind.Picking = false
 
             SaveKeyFlag()
@@ -6241,7 +6248,7 @@ local Library = { } do
         end)
 
         KeyHit:Connect("MouseButton1Click", function()
-            if IsMobile then
+            if Floating then
                 Keybind.Mobile:SetVisible(not Keybind.Mobile.Visible)
                 PanelKey.Instance.Text = MobileLabel()
                 SaveKeyFlag()
@@ -6265,7 +6272,7 @@ local Library = { } do
         if Keybind.Flag then
             Library.SetFlags[Keybind.Flag] = function(Value)
                 if type(Value) == "table" then
-                    if Value.Button ~= nil and IsMobile then
+                    if Value.Button ~= nil and Floating then
                         Keybind.Mobile:SetVisible(Value.Button)
                     end
 
