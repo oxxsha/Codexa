@@ -1,4 +1,4 @@
--- Codexa Library v1.3: fixed top-centre watermark that hides/shows the pill when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
+-- Codexa Library v1.3: fixed top-centre watermark (safe-area aware) that hides/shows the whole UI (window + pill + menu button) when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
 if getgenv().codexa and getgenv().codexa.Unload then
     getgenv().codexa:Unload()
 end
@@ -7104,10 +7104,14 @@ local Library = { } do
         local Items = { }
         local Order = 0
 
+        local function TopY()
+            return 14 + Library:GetSafeInsets().Top / Library:GetScreenScale()
+        end
+
         Items.Bar = MakeFrame({
             Parent = Library.Holder.Instance,
             Anchor = Vector2.new(0.5, 0),
-            Pos = UDim2.new(0.5, 0, 0, 14),
+            Pos = UDim2.new(0.5, 0, 0, TopY()),
             Size = UDim2.fromOffset(0, 32),
             Color = "Section",
             Round = 8,
@@ -7215,16 +7219,56 @@ local Library = { } do
             end
         end)
 
-        -- permanent at the top centre (not draggable); a tap hides / shows the floating pill
+        -- permanent at the top centre (never draggable, never hidden itself)
+        local function Reposition()
+            Items.Bar.Instance.AnchorPoint = Vector2.new(0.5, 0)
+            Items.Bar.Instance.Position = UDim2.new(0.5, 0, 0, TopY())
+        end
+
+        local Camera = workspace.CurrentCamera
+
+        if Camera then
+            Library:Connect(Camera:GetPropertyChangedSignal("ViewportSize"), Reposition)
+        end
+
+        -- a tap hides EVERYTHING that can get in the way (window, tab pill, menu button) and a second
+        -- tap brings it back exactly as it was (open window / collapsed pill / closed stays closed)
         Items.Bar.Instance.Active = true
         Library.PillHidden = false
+
+        local Saved = { }
 
         local function TogglePill()
             Library.PillHidden = not Library.PillHidden
 
             for _, Window in Library.Windows do
-                if Window.SetPill then
-                    Window:SetPill(not Library.PillHidden)
+                if Library.PillHidden then
+                    if Window.IsOpen then
+                        if Window.BodyHidden then
+                            Saved[Window] = "pill"
+                            Window:SetPill(false)
+                        else
+                            Saved[Window] = "open"
+                            Window:SetOpen(false)
+                        end
+                    end
+
+                    if Window.MobileToggle then
+                        Window.MobileToggle:SetVisible(false)
+                    end
+                else
+                    if Window.MobileToggle then
+                        Window.MobileToggle:SetVisible(true)
+                    end
+
+                    local Was = Saved[Window]
+                    Saved[Window] = nil
+
+                    if Was == "open" then
+                        Window:SetOpen(true)
+                    elseif Was == "pill" then
+                        Window:SetPill(true)
+                    end
                 end
             end
 
@@ -7251,7 +7295,6 @@ local Library = { } do
                 local End = Vector2.new(Input.Position.X, Input.Position.Y)
 
                 if (End - Start).Magnitude > 12 then return end
-                if not IsOverObject(Items.Bar.Instance, Input.Position) then return end
                 if Now - LastToggle < 0.25 then return end
 
                 LastToggle = Now
