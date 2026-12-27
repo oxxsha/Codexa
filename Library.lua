@@ -1,3 +1,4 @@
+-- Codexa Library v1.7 (Config page: paste a shared config and press Import):
 -- Codexa Library v1.6 (no floating buttons unless CodexaFloating = true):
 -- Codexa Library v1.5 (fast tab switching no longer overlaps pages):
 -- Codexa Library v1.4: fixed top-centre watermark (safe-area aware) that hides/shows the whole UI (window + pill + menu button) when tapped, draggable bottom pill (also while the window is hidden), tap the active tab to hide/show the window, longer resize arc outside the corner, pill stays put when the window opens/closes.
@@ -6528,10 +6529,75 @@ local Library = { } do
             Z = 7
         })
 
-        Items.ListHolder = MakeFrame({
+        -- import row: paste a shared config (the JSON copied with the share icon) and press Import
+        Items.ImportBox = MakeFrame({
             Parent = Page.Instance,
             Pos = UDim2.fromOffset(0, 52),
-            Size = UDim2.fromOffset(ColW, ContentH - 52),
+            Size = UDim2.fromOffset(ColW, 40),
+            Z = 3
+        })
+
+        Items.PasteBox = MakeFrame({
+            Parent = Items.ImportBox.Instance,
+            Size = UDim2.fromOffset(ColW - 94, 40),
+            Color = "Element",
+            Round = 6,
+            Clip = true,
+            Z = 4
+        })
+
+        MakeImage({
+            Parent = Items.PasteBox.Instance,
+            Icon = "clipboard-paste",
+            Anchor = Vector2.new(0, 0.5),
+            Pos = UDim2.new(0, 12, 0.5, 0),
+            Size = UDim2.fromOffset(14, 14),
+            Color = "DimText",
+            Z = 5
+        })
+
+        Items.PasteInput = MakeInput({
+            Parent = Items.PasteBox.Instance,
+            Placeholder = "paste shared config",
+            Pos = UDim2.fromOffset(34, 0),
+            Size = UDim2.new(1, -44, 1, 0),
+            TextSize = 15,
+            Z = 5
+        })
+
+        Items.Import = MakeFrame({
+            Parent = Items.ImportBox.Instance,
+            Anchor = Vector2.new(1, 0),
+            Pos = UDim2.new(1, 0, 0, 0),
+            Size = UDim2.fromOffset(84, 40),
+            Color = "Element",
+            Round = 6,
+            Clip = true,
+            Z = 4
+        })
+
+        HoverSwap(Items.Import)
+        Items.ImportSweep = MakeSweep(Items.Import.Instance, 5)
+
+        MakeText({
+            Parent = Items.Import.Instance,
+            Text = "Import",
+            TextSize = 15,
+            Size = UDim2.new(1, 0, 1, 0),
+            Color = "Text",
+            Align = Enum.TextXAlignment.Center,
+            Z = 6
+        })
+
+        Items.ImportHit = MakeButton({
+            Parent = Items.Import.Instance,
+            Z = 7
+        })
+
+        Items.ListHolder = MakeFrame({
+            Parent = Page.Instance,
+            Pos = UDim2.fromOffset(0, 104),
+            Size = UDim2.fromOffset(ColW, ContentH - 104),
             Z = 3
         })
 
@@ -7074,9 +7140,78 @@ local Library = { } do
             })
         end)
 
+        Items.ImportHit:Connect("MouseButton1Down", function()
+            PlaySweep(Items.ImportSweep.Instance)
+
+            local Text = Items.PasteInput.Instance.Text
+            local Ok, Decoded = pcall(function()
+                return HttpService:JSONDecode(Text)
+            end)
+
+            if not Ok or type(Decoded) ~= "table" or Decoded[1] ~= nil or next(Decoded) == nil then
+                Library:Notification({
+                    Name = "Invalid config",
+                    Description = "Paste the full text copied with the share icon.",
+                    Icon = "triangle-alert"
+                })
+
+                return
+            end
+
+            if not Library:LoadConfig(Text) then
+                Library:Notification({
+                    Name = "Import failed",
+                    Description = "The pasted text could not be read as a config.",
+                    Icon = "triangle-alert"
+                })
+
+                return
+            end
+
+            if RefreshThemeUI then
+                RefreshThemeUI()
+            end
+
+            Items.PasteInput.Instance.Text = ""
+
+            -- a name in the box above also saves the import into the list (the pasted text is stored as is,
+            -- so creator and date stay the original ones)
+            local Name = string.gsub(Items.NameInput.Instance.Text, "[^%w _%-]", "")
+            local Saved = false
+            local Taken = false
+
+            if Name ~= "" and writefile then
+                if isfile and isfile(ConfigPath(Name)) then
+                    Taken = true
+                else
+                    writefile(ConfigPath(Name), Text)
+                    Items.NameInput.Instance.Text = ""
+                    Config.Selected = Name
+                    RefreshList()
+                    ShowInfo(Name)
+                    Saved = true
+                end
+            end
+
+            local Description = "All values from the pasted config were applied."
+
+            if Saved then
+                Description = "Applied and saved as \"" .. Name .. "\"."
+            elseif Taken then
+                Description = "Applied, but \"" .. Name .. "\" already exists so it was not saved."
+            end
+
+            Library:Notification({
+                Name = "Config imported",
+                Description = Description,
+                Icon = "check"
+            })
+        end)
+
         local Blocks = {
             { Frame = Items.CreateBox, Home = UDim2.fromOffset(0, 0) },
-            { Frame = Items.ListHolder, Home = UDim2.fromOffset(0, 52) },
+            { Frame = Items.ImportBox, Home = UDim2.fromOffset(0, 52) },
+            { Frame = Items.ListHolder, Home = UDim2.fromOffset(0, 104) },
             { Frame = Items.InfoPanel, Home = UDim2.fromOffset(Col2X, 0) },
             { Frame = Items.ThemePanel, Home = UDim2.fromOffset(Col2X, 216) }
         }
