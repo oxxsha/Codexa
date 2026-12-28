@@ -2802,6 +2802,8 @@ local Library = { } do
     -- Info holds Key, Hwid, Message, Note, Expires (unix seconds, nil = never expires), Lifetime (true when Expires is nil)
     -- and, for a server check, Body (the raw answer) and Data (decoded JSON). It is also kept in Codexa.KeyInfo,
     -- the key itself in Codexa.Key. Codexa:ForgetKey(Name) removes a saved key, Codexa:GetKeyPath(Name) says where it is.
+    -- The license (status, plan, expiry, time left, device id) and the log out button are shown by the profile window of
+    -- Codexa:Window on their own, so call KeySystem before Codexa:Window and no key tab has to be built by hand.
     -- A check that is done by the script itself can be read and skipped by anyone who runs it. For real protection
     -- check on a server and hand out the main script only after a good answer (loadstring(Info.Body)()).
     do
@@ -2899,6 +2901,7 @@ local Library = { } do
 
             Library.Key = nil
             Library.KeyInfo = nil
+            Library.KeyName = nil
             Library.KeyVerified = false
         end
 
@@ -3315,6 +3318,7 @@ local Library = { } do
                 if Success then
                     Library.Key = Key
                     Library.KeyInfo = Info
+                    Library.KeyName = Params.SaveName or Title
                     Library.KeyVerified = true
 
                     WatchExpiry(Info)
@@ -4719,483 +4723,1086 @@ local Library = { } do
             Z = 5
         })
 
+        -- Profile window ------------------------------------------------------------------------------------------------
+        -- Tapping the avatar in the top bar slides the main window aside and opens a profile window next to it: the player's
+        -- 3D character (drag it to turn it), the account, the key / license information of Codexa:KeySystem and the
+        -- interface settings. When the screen is too narrow for two windows side by side (phones), the profile window
+        -- slides in over the right side of the main window instead.
         local Profile = {
             IsOpen = false,
-            Debounce = false
+            Debounce = false,
+            Overlay = false
         }
 
-        local ProfileW = 240
-
-        local ProfilePanel = MakeFrame({
-            Parent = Library.UnusedHolder.Instance,
-            Size = UDim2.fromOffset(ProfileW, 306),
-            Color = "Section",
-            Round = 10,
-            Z = 45
-        })
-
-        ProfilePanel.Instance.Visible = false
-
-        MakeAvatar(ProfilePanel.Instance, {
-            Pos = UDim2.fromOffset(14, 14),
-            Size = 42,
-            Res = 100,
-            Round = 21,
-            Z = 46
-        })
-
-        MakeText({
-            Parent = ProfilePanel.Instance,
-            Text = LocalPlayer.DisplayName,
-            TextSize = 15,
-            Pos = UDim2.fromOffset(68, 16),
-            Size = UDim2.fromOffset(ProfileW - 82, 20),
-            Color = "Text",
-            Truncate = true,
-            Z = 46
-        })
-
-        MakeText({
-            Parent = ProfilePanel.Instance,
-            Text = "@" .. LocalPlayer.Name,
-            TextSize = 13,
-            Pos = UDim2.fromOffset(68, 37),
-            Size = UDim2.fromOffset(ProfileW - 82, 16),
-            Color = "DimText",
-            Truncate = true,
-            Z = 46
-        })
-
-        local function ProfileDivider(Y)
-            MakeFrame({
-                Parent = ProfilePanel.Instance,
-                Pos = UDim2.fromOffset(14, Y),
-                Size = UDim2.fromOffset(ProfileW - 28, 1),
-                Color = "Element",
-                Z = 46
-            })
-        end
-
-        local function ProfileStat(Y, Label, Value)
-            MakeText({
-                Parent = ProfilePanel.Instance,
-                Text = Label,
-                TextSize = 14,
-                Pos = UDim2.fromOffset(14, Y),
-                Size = UDim2.fromOffset(100, 18),
-                Color = "DimText",
-                Z = 46
-            })
-
-            MakeText({
-                Parent = ProfilePanel.Instance,
-                Text = Value,
-                TextSize = 14,
-                Anchor = Vector2.new(1, 0),
-                Pos = UDim2.new(1, -14, 0, Y),
-                Size = UDim2.fromOffset(120, 18),
-                Color = "Text",
-                Align = Enum.TextXAlignment.Right,
-                Truncate = true,
-                Z = 46
-            })
-        end
-
-        ProfileDivider(68)
-        ProfileStat(79, "User ID", tostring(LocalPlayer.UserId))
-        ProfileStat(105, "Account age", tostring(LocalPlayer.AccountAge) .. " days")
-
-        local IdHit = MakeButton({
-            Parent = ProfilePanel.Instance,
-            Pos = UDim2.fromOffset(10, 76),
-            Size = UDim2.fromOffset(ProfileW - 20, 24),
-            Z = 47
-        })
-
-        IdHit:Connect("MouseButton1Down", function()
-            if setclipboard then
-                pcall(setclipboard, tostring(LocalPlayer.UserId))
-            end
-
-            Library:Notification({
-                Name = "User ID copied",
-                Description = "Your user id is now in the clipboard.",
-                Icon = "copy",
-                Duration = 3
-            })
-        end)
-
+        local ScalePercent = 100
+        local ScaleValue, ScaleFill, ScaleKnob, KeyText
         local RefreshProfilePos
 
-        ProfileDivider(134)
+        do
+            local ProfW = 300
+            local ProfGap = 12
+            local ProfPad = 12
+            local CardH = 200
+            local Inner = ProfW - ProfPad * 2
+            local CW = Inner - 8
+            local ShiftApplied = 0
 
-        MakeText({
-            Parent = ProfilePanel.Instance,
-            Text = "Interface scale",
-            TextSize = 14,
-            Pos = UDim2.fromOffset(14, 146),
-            Size = UDim2.fromOffset(140, 18),
-            Color = "DimText",
-            Z = 46
-        })
+            local KeyGreen = Color3.fromRGB(72, 214, 168)
+            local KeyOrange = Color3.fromRGB(255, 170, 60)
+            local KeyRed = Color3.fromRGB(235, 87, 87)
 
-        local ScaleValue = MakeText({
-            Parent = ProfilePanel.Instance,
-            Text = "100%",
-            TextSize = 14,
-            Anchor = Vector2.new(1, 0),
-            Pos = UDim2.new(1, -14, 0, 146),
-            Size = UDim2.fromOffset(60, 18),
-            Color = "Text",
-            Align = Enum.TextXAlignment.Right,
-            Z = 46
-        })
+            local SlideInfo = TweenInfo.new(0.45, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 
-        local ScaleTrack = MakeFrame({
-            Parent = ProfilePanel.Instance,
-            Pos = UDim2.fromOffset(14, 172),
-            Size = UDim2.fromOffset(ProfileW - 28, 8),
-            Color = "Light",
-            Round = 20,
-            Z = 46
-        })
+            local ProfileWin = MakeFrame({
+                Parent = Items.Root.Instance,
+                Pos = UDim2.fromOffset(W - 24, 0),
+                Size = UDim2.fromOffset(ProfW, H),
+                Color = "Background",
+                Round = 10,
+                Clip = true,
+                Z = 41
+            })
 
-        local ScaleFill = MakeFrame({
-            Parent = ScaleTrack.Instance,
-            Size = UDim2.new(0.5, 0, 1, 0),
-            Raw = Color3.new(1, 1, 1),
-            Round = 20,
-            Z = 47
-        })
+            ProfileWin.Instance.Visible = false
+            ProfileWin.Instance.Active = true
 
-        Library:RegisterGradient(Library:Create("UIGradient", {
-            Parent = ScaleFill.Instance
-        }).Instance)
+            Library:Create("UIStroke", {
+                Parent = ProfileWin.Instance,
+                Color = Library.Theme.Element,
+                Thickness = 1
+            }):AddToTheme({ Color = "Element" })
 
-        local ScaleKnob = MakeFrame({
-            Parent = ScaleTrack.Instance,
-            Anchor = Vector2.new(0.5, 0.5),
-            Pos = UDim2.new(0.5, 0, 0.5, 0),
-            Size = UDim2.fromOffset(12, 12),
-            Raw = Color3.fromRGB(197, 197, 197),
-            Round = 20,
-            Z = 48
-        })
+            -- helpers ---------------------------------------------------------------------------------------------------
 
-        local ScaleHit = MakeButton({
-            Parent = ProfilePanel.Instance,
-            Pos = UDim2.fromOffset(8, 166),
-            Size = UDim2.fromOffset(ProfileW - 16, 22),
-            Z = 49
-        })
+            local function CopyText(Text, What)
+                local Set = setclipboard or toclipboard or set_clipboard
 
-        local ScaleGrab = false
-        local ScalePercent = 100
-
-        local function ApplyScale(Input)
-            local Base = ScaleTrack.Instance
-            local Span = (Input.Position.X - Base.AbsolutePosition.X) / Base.AbsoluteSize.X
-
-            ScalePercent = Library:Round(50 + math.clamp(Span, 0, 1) * 100, 5)
-
-            local Normal = (ScalePercent - 50) / 100
-
-            ScaleValue.Instance.Text = tostring(ScalePercent) .. "%"
-            ScaleFill.Instance.Size = UDim2.new(Normal, 0, 1, 0)
-            ScaleKnob.Instance.Position = UDim2.new(Normal, 0, 0.5, 0)
-        end
-
-        ScaleHit:Connect("InputBegan", function(Input)
-            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
-            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
-
-            if not IsClick and not IsTouch then return end
-
-            ScaleGrab = true
-            ApplyScale(Input)
-        end)
-
-        Library:Connect(UserInputService.InputEnded, function(Input)
-            local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
-            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
-
-            if (IsClick or IsTouch) and ScaleGrab then
-                ScaleGrab = false
-                Library.UserScale = ScalePercent / 100
-                UpdateScale()
-
-                if RefreshProfilePos then RefreshProfilePos() end
-            end
-        end)
-
-        Library:Connect(UserInputService.InputChanged, function(Input)
-            local IsMove = Input.UserInputType == Enum.UserInputType.MouseMovement
-            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
-
-            if (IsMove or IsTouch) and ScaleGrab then
-                ApplyScale(Input)
-            end
-        end)
-
-        MakeText({
-            Parent = ProfilePanel.Instance,
-            Text = Floating and "Menu button" or "Menu toggle",
-            TextSize = 14,
-            Anchor = Vector2.new(0, 0.5),
-            Pos = UDim2.new(0, 14, 0, 205),
-            Size = UDim2.fromOffset(110, 20),
-            Color = "DimText",
-            Z = 46
-        })
-
-        local KeyIcon = MakeImage({
-            Parent = ProfilePanel.Instance,
-            Icon = "command",
-            Anchor = Vector2.new(1, 0.5),
-            Pos = UDim2.new(1, -14, 0, 205),
-            Size = UDim2.fromOffset(16, 16),
-            Color = "DimText",
-            Z = 46
-        })
-
-        local KeyIconHit = MakeButton({
-            Parent = ProfilePanel.Instance,
-            Anchor = Vector2.new(1, 0.5),
-            Pos = UDim2.new(1, -8, 0, 205),
-            Size = UDim2.fromOffset(26, 26),
-            Z = 48
-        })
-
-        KeyIconHit:OnHover(function()
-            KeyIcon:Tween({ ImageColor3 = Library.Theme.Text })
-        end, function()
-            KeyIcon:Tween({ ImageColor3 = Library.Theme.DimText })
-        end)
-
-        local KeyPanelW = 170
-
-        local KeyPanel = MakeFrame({
-            Parent = Library.UnusedHolder.Instance,
-            Size = UDim2.fromOffset(KeyPanelW, 72),
-            Color = "Section",
-            Round = 8,
-            Z = 46
-        })
-
-        KeyPanel.Instance.Visible = false
-
-        MakeText({
-            Parent = KeyPanel.Instance,
-            Text = Floating and "Menu button" or "Menu keybind",
-            TextSize = 12,
-            Pos = UDim2.fromOffset(11, 8),
-            Size = UDim2.fromOffset(KeyPanelW - 22, 14),
-            Color = "DimText",
-            Truncate = true,
-            Z = 47
-        })
-
-        local KeyBox = MakeFrame({
-            Parent = KeyPanel.Instance,
-            Pos = UDim2.fromOffset(9, 32),
-            Size = UDim2.fromOffset(KeyPanelW - 18, 30),
-            Color = "Light",
-            Round = 5,
-            Clip = true,
-            Z = 47
-        })
-
-        local KeyText = MakeText({
-            Parent = KeyBox.Instance,
-            Text = Floating and "Reset position" or KeyName(Library.MenuKeybind),
-            TextSize = 13,
-            Size = UDim2.new(1, 0, 1, 0),
-            Color = "Text",
-            Align = Enum.TextXAlignment.Center,
-            Truncate = true,
-            Z = 48
-        })
-
-        local KeyBoxHit = MakeButton({
-            Parent = KeyBox.Instance,
-            Z = 49
-        })
-
-        local KeyState = {
-            IsOpen = false,
-            Debounce = false,
-            Picking = false,
-            Host = Profile
-        }
-
-        local function KeyPlace(Off)
-            local Anchor = KeyIcon.Instance
-            local PScale = Library:GetScreenScale()
-            local Right = Anchor.AbsolutePosition.X + Anchor.AbsoluteSize.X
-            local PX = Right / PScale + 8 + (Off or 0)
-            local PY = (Anchor.AbsolutePosition.Y + GuiInset) / PScale - 4
-
-            return UDim2.fromOffset(PX, PY)
-        end
-
-        AttachPopup({
-            Popup = KeyState,
-            Frame = KeyPanel,
-            Level = 46,
-            GetAnchor = function()
-                return KeyIconHit.Instance
-            end,
-            Place = KeyPlace,
-            From = -6,
-            To = 2,
-            Retreat = RetreatLeft
-        })
-
-        KeyIconHit:Connect("MouseButton1Down", function()
-            KeyState:SetOpen(not KeyState.IsOpen)
-        end)
-
-        KeyBoxHit:Connect("MouseButton1Click", function()
-            if Floating then
-                Library:ResetMobileLayout()
-                KeyText.Instance.Text = "Done!"
-
-                task.delay(1, function()
-                    if KeyText.Instance.Parent then
-                        KeyText.Instance.Text = "Reset position"
-                    end
-                end)
-
-                return
+                if Set and pcall(Set, tostring(Text)) then
+                    Library:Notification({
+                        Name = What .. " copied",
+                        Description = "It is in your clipboard.",
+                        Icon = "copy",
+                        Duration = 3
+                    })
+                else
+                    Library:Notification({
+                        Name = "Could not copy",
+                        Description = "This executor cannot write to the clipboard.",
+                        Icon = "triangle-alert",
+                        Duration = 3
+                    })
+                end
             end
 
-            if KeyState.Picking then return end
+            local function MaskKey(Key)
+                Key = tostring(Key or "")
 
-            KeyState.Picking = true
-            Library.Binding = true
-            KeyText.Instance.Text = ". . ."
-
-            task.wait()
-
-            local Connection
-
-            Connection = UserInputService.InputBegan:Connect(function(Input)
-                if Input.UserInputType ~= Enum.UserInputType.Keyboard then return end
-
-                Connection:Disconnect()
-
-                if Input.KeyCode ~= Enum.KeyCode.Escape then
-                    Library.MenuKeybind = Input.KeyCode
+                if #Key <= 8 then
+                    return string.rep("*", #Key)
                 end
 
-                KeyText.Instance.Text = KeyName(Library.MenuKeybind)
-                KeyState.Picking = false
+                return string.sub(Key, 1, 4) .. string.rep("*", math.max(#Key - 8, 4)) .. string.sub(Key, -4)
+            end
 
-                task.defer(function()
-                    Library.Binding = false
-                end)
-            end)
-        end)
+            local function ShortId(Id)
+                Id = tostring(Id or "")
 
-        local function ProfileButton(Y, Text, OnTap)
-            local Button = MakeFrame({
-                Parent = ProfilePanel.Instance,
-                Pos = UDim2.fromOffset(14, Y),
-                Size = UDim2.fromOffset(ProfileW - 28, 28),
-                Color = "Light",
-                Round = 6,
+                if #Id <= 16 then return Id end
+
+                return string.sub(Id, 1, 7) .. "..." .. string.sub(Id, -6)
+            end
+
+            local function FormatLeft(Seconds)
+                if Seconds <= 0 then return "Expired" end
+
+                local Days = math.floor(Seconds / 86400)
+                local Hours = math.floor(Seconds % 86400 / 3600)
+                local Minutes = math.floor(Seconds % 3600 / 60)
+
+                if Days > 0 then
+                    return string.format("%dd %dh %dm", Days, Hours, Minutes)
+                end
+
+                return string.format("%dh %dm %ds", Hours, Minutes, math.floor(Seconds % 60))
+            end
+
+            -- 3D character card ------------------------------------------------------------------------------------------
+
+            local ViewCard = MakeFrame({
+                Parent = ProfileWin.Instance,
+                Pos = UDim2.fromOffset(ProfPad, ProfPad),
+                Size = UDim2.fromOffset(Inner, CardH),
+                Color = "Section",
+                Round = 10,
                 Clip = true,
+                Z = 42
+            })
+
+            local Glow = MakeFrame({
+                Parent = ViewCard.Instance,
+                Size = UDim2.new(1, 0, 1, 0),
+                Color = "Accent",
+                Z = 42
+            })
+
+            Library:Create("UIGradient", {
+                Parent = Glow.Instance,
+                Rotation = 90,
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 1),
+                    NumberSequenceKeypoint.new(1, 0.72)
+                })
+            })
+
+            -- shown while the 3D model is not there (still loading, or the character could not be copied)
+            local Bust = Library:Create("ImageLabel", {
+                Parent = ViewCard.Instance,
+                Name = "\0",
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0.5, 0, 0.5, 0),
+                Size = UDim2.fromOffset(150, 150),
+                ZIndex = 43,
+                BorderSizePixel = 0,
+                Image = "rbxthumb://type=AvatarBust&id=" .. LocalPlayer.UserId .. "&w=150&h=150"
+            })
+
+            local Viewport = Library:Create("ViewportFrame", {
+                Parent = ViewCard.Instance,
+                Name = "\0",
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 1, 0),
+                ZIndex = 44,
+                BorderSizePixel = 0,
+                Ambient = Color3.fromRGB(150, 150, 165),
+                LightColor = Color3.fromRGB(255, 246, 236),
+                LightDirection = Vector3.new(-0.4, -0.7, 1),
+                ImageTransparency = 1
+            })
+
+            Corner(Viewport.Instance, 10)
+
+            local ViewCamera = Instance.new("Camera")
+            ViewCamera.FieldOfView = 32
+            ViewCamera.Parent = Viewport.Instance
+            Viewport.Instance.CurrentCamera = ViewCamera
+
+            local World = Instance.new("WorldModel")
+            World.Parent = Viewport.Instance
+
+            MakeText({
+                Parent = ViewCard.Instance,
+                Text = "Drag to rotate",
+                TextSize = 12,
+                Anchor = Vector2.new(0.5, 1),
+                Pos = UDim2.new(0.5, 0, 1, -8),
+                Size = UDim2.fromOffset(Inner - 20, 14),
+                Color = "DimText",
+                Align = Enum.TextXAlignment.Center,
                 Z = 46
             })
 
-            MakeText({
-                Parent = Button.Instance,
-                Text = Text,
-                TextSize = 14,
-                Size = UDim2.new(1, 0, 1, 0),
-                Color = "Text",
-                Align = Enum.TextXAlignment.Center,
+            local Viewer = {
+                Angle = math.rad(25),
+                ResumeAt = 0,
+                Dragging = false,
+                LastX = 0,
+                Offset = Vector3.zero,
+                Token = 0,
+                Track = nil
+            }
+
+            local Model
+
+            local Strip = {
+                Script = true, LocalScript = true, ModuleScript = true, Sound = true, BillboardGui = true,
+                ForceField = true, Highlight = true, ParticleEmitter = true, Fire = true, Smoke = true,
+                Sparkles = true, Beam = true, Trail = true, PointLight = true, SpotLight = true,
+                SurfaceLight = true, Tool = true
+            }
+
+            local function ClearModel()
+                Viewer.Token += 1
+
+                if Viewer.Track then
+                    pcall(function() Viewer.Track:Stop() end)
+                    Viewer.Track = nil
+                end
+
+                if Model then
+                    pcall(function() Model:Destroy() end)
+                    Model = nil
+                end
+
+                Bust.Instance.Visible = true
+            end
+
+            local function Mount(Clone)
+                if not Clone then return end
+
+                for _, Item in Clone:GetDescendants() do
+                    if Strip[Item.ClassName] then
+                        pcall(function() Item:Destroy() end)
+                    end
+                end
+
+                local RootPart = Clone:FindFirstChild("HumanoidRootPart") or Clone.PrimaryPart
+                local Hum = Clone:FindFirstChildOfClass("Humanoid")
+
+                if RootPart then RootPart.Anchored = true end
+
+                if Hum then
+                    Hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                    Hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+                end
+
+                Clone:PivotTo(CFrame.new(0, 0, 0))
+
+                local Box, Size = Clone:GetBoundingBox()
+                Viewer.Offset = Box.Position - Clone:GetPivot().Position
+
+                -- the character's face points at -Z, so the camera stands on that side
+                local Dist = (Size.Y * 0.5) / math.tan(math.rad(ViewCamera.FieldOfView / 2)) * 1.12
+                + math.max(Size.X, Size.Z) * 0.5
+
+                ViewCamera.CFrame = CFrame.lookAt(Vector3.new(0, Size.Y * 0.03, -Dist), Vector3.new(0, 0, 0))
+
+                Clone.Parent = World
+                Model = Clone
+                Bust.Instance.Visible = false
+
+                if Hum then
+                    local Token = Viewer.Token
+
+                    task.spawn(function()
+                        pcall(function()
+                            local Animator = Hum:FindFirstChildOfClass("Animator") or Instance.new("Animator", Hum)
+                            local Anim = Instance.new("Animation")
+
+                            Anim.AnimationId = Hum.RigType == Enum.HumanoidRigType.R15
+                                and "rbxassetid://507766388"
+                                or "rbxassetid://180435571"
+
+                            local Track = Animator:LoadAnimation(Anim)
+                            Track.Looped = true
+
+                            if Token ~= Viewer.Token then return end
+
+                            Track:Play()
+                            Viewer.Track = Track
+                        end)
+                    end)
+                end
+            end
+
+            local function LoadCharacter()
+                ClearModel()
+
+                local Token = Viewer.Token
+                local Character = LocalPlayer.Character
+
+                if Character then
+                    local Was = Character.Archivable
+                    Character.Archivable = true
+
+                    local Ok, Clone = pcall(function()
+                        return Character:Clone()
+                    end)
+
+                    Character.Archivable = Was
+
+                    if Ok and Clone then
+                        Mount(Clone)
+                        return
+                    end
+                end
+
+                -- no character to copy (yet): ask Roblox for a model that wears the player's avatar
+                task.spawn(function()
+                    local Ok, Built = pcall(function()
+                        return Players:CreateHumanoidModelFromUserId(LocalPlayer.UserId)
+                    end)
+
+                    if not Ok or not Built then return end
+
+                    if Token ~= Viewer.Token or not Profile.IsOpen then
+                        Built:Destroy()
+                        return
+                    end
+
+                    Mount(Built)
+                end)
+            end
+
+            Library:Connect(RunService.RenderStepped, function(Delta)
+                if not Model or not Model.Parent then return end
+                if not ProfileWin.Instance.Visible then return end
+
+                if not Viewer.Dragging and os.clock() >= Viewer.ResumeAt then
+                    Viewer.Angle += Delta * 0.55
+                end
+
+                local Turn = CFrame.Angles(0, Viewer.Angle, 0)
+
+                Model:PivotTo(CFrame.new(-Turn:VectorToWorldSpace(Viewer.Offset)) * Turn)
+            end)
+
+            local TurnHit = MakeButton({
+                Parent = ViewCard.Instance,
+                Z = 45
+            })
+
+            TurnHit:Connect("InputBegan", function(Input)
+                local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+                local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+                if not IsClick and not IsTouch then return end
+
+                Viewer.Dragging = true
+                Viewer.LastX = Input.Position.X
+            end)
+
+            Library:Connect(UserInputService.InputChanged, function(Input)
+                if not Viewer.Dragging then return end
+
+                local IsMove = Input.UserInputType == Enum.UserInputType.MouseMovement
+                local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+                if not IsMove and not IsTouch then return end
+
+                Viewer.Angle += (Input.Position.X - Viewer.LastX) * 0.012 / Library:GetScreenScale()
+                Viewer.LastX = Input.Position.X
+            end)
+
+            Library:Connect(UserInputService.InputEnded, function(Input)
+                local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+                local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+                if (IsClick or IsTouch) and Viewer.Dragging then
+                    Viewer.Dragging = false
+                    Viewer.ResumeAt = os.clock() + 1.5
+                end
+            end)
+
+            local CloseIcon = MakeImage({
+                Parent = ViewCard.Instance,
+                Icon = "x",
+                Anchor = Vector2.new(1, 0),
+                Pos = UDim2.new(1, -12, 0, 12),
+                Size = UDim2.fromOffset(16, 16),
+                Color = "DimText",
                 Z = 47
             })
 
-            local Hit = MakeButton({
-                Parent = Button.Instance,
+            local CloseHit = MakeButton({
+                Parent = ViewCard.Instance,
+                Anchor = Vector2.new(1, 0),
+                Pos = UDim2.new(1, -6, 0, 6),
+                Size = UDim2.fromOffset(28, 28),
                 Z = 48
             })
 
-            Button:OnHover(function()
-                Button:Tween({ BackgroundColor3 = Library.Theme.Hover })
+            CloseHit:OnHover(function()
+                CloseIcon:Tween({ ImageColor3 = Library.Theme.Text })
             end, function()
-                Button:Tween({ BackgroundColor3 = Library.Theme.Light })
+                CloseIcon:Tween({ ImageColor3 = Library.Theme.DimText })
             end)
 
-            Hit:Connect("MouseButton1Down", OnTap)
+            CloseHit:Connect("MouseButton1Down", function()
+                Profile:SetOpen(false)
+            end)
 
-            return Button
-        end
+            -- name -------------------------------------------------------------------------------------------------------
 
-        ProfileButton(236, "Reset settings", function()
-            Library:Dialog({
-                Title = "Reset settings?",
-                Content = "Every option, the theme, the UI scale, the menu key and the window position go back to their defaults. Saved configs are not touched.",
-                Icon = "triangle-alert",
-                ConfirmText = "Reset",
-                Danger = true,
-                OnConfirm = function()
-                    Library:ResetSettings()
-                end
+            MakeText({
+                Parent = ProfileWin.Instance,
+                Text = LocalPlayer.DisplayName,
+                TextSize = 17,
+                Bold = true,
+                Pos = UDim2.fromOffset(ProfPad + 2, ProfPad + CardH + 10),
+                Size = UDim2.fromOffset(Inner - 4, 22),
+                Color = "Text",
+                Truncate = true,
+                Z = 42
             })
-        end)
 
-        ProfileButton(270, "Unload", function()
-            Library:Dialog({
-                Title = "Unload Codexa?",
-                Content = Library.AutoSaveEnabled
-                    and "The menu closes and everything it switched on is turned off. Your settings are saved and come back next time."
-                    or "The menu closes and everything it switched on is turned off.",
-                Icon = "triangle-alert",
-                ConfirmText = "Unload",
-                Danger = true,
-                OnConfirm = function()
-                    Window:SetOpen(false)
+            MakeText({
+                Parent = ProfileWin.Instance,
+                Text = "@" .. LocalPlayer.Name,
+                TextSize = 13,
+                Pos = UDim2.fromOffset(ProfPad + 2, ProfPad + CardH + 33),
+                Size = UDim2.fromOffset(Inner - 4, 16),
+                Color = "DimText",
+                Truncate = true,
+                Z = 42
+            })
 
-                    task.delay(Library.Animation.Time + 0.12, function()
-                        Library:Unload()
+            MakeFrame({
+                Parent = ProfileWin.Instance,
+                Pos = UDim2.fromOffset(ProfPad, ProfPad + CardH + 58),
+                Size = UDim2.fromOffset(Inner, 1),
+                Color = "Element",
+                Z = 42
+            })
+
+            -- scrolling body ---------------------------------------------------------------------------------------------
+
+            local ScrollY = ProfPad + CardH + 66
+
+            local Scroller = Library:Create("ScrollingFrame", {
+                Parent = ProfileWin.Instance,
+                Name = "\0",
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(ProfPad, ScrollY),
+                Size = UDim2.fromOffset(Inner, H - ScrollY - ProfPad),
+                ScrollBarThickness = 2,
+                ScrollBarImageColor3 = Library.Theme.Accent,
+                ScrollingDirection = Enum.ScrollingDirection.Y,
+                ElasticBehavior = Enum.ElasticBehavior.Never,
+                CanvasSize = UDim2.fromOffset(0, 0),
+                Selectable = false,
+                Active = true,
+                BorderSizePixel = 0,
+                ZIndex = 44
+            }):AddToTheme({ ScrollBarImageColor3 = "Accent" })
+
+            local Scroll = Scroller.Instance
+            local CY = 2
+
+            local function Heading(Text)
+                MakeText({
+                    Parent = Scroll,
+                    Text = string.upper(Text),
+                    TextSize = 12,
+                    Bold = true,
+                    Pos = UDim2.fromOffset(2, CY),
+                    Size = UDim2.fromOffset(CW, 14),
+                    Color = "DimText",
+                    Z = 45
+                })
+
+                CY += 22
+            end
+
+            local function Divider()
+                MakeFrame({
+                    Parent = Scroll,
+                    Pos = UDim2.fromOffset(0, CY + 4),
+                    Size = UDim2.fromOffset(CW, 1),
+                    Color = "Element",
+                    Z = 45
+                })
+
+                CY += 14
+            end
+
+            local function Stat(Name, Value, OnTap)
+                MakeText({
+                    Parent = Scroll,
+                    Text = Name,
+                    TextSize = 14,
+                    Pos = UDim2.fromOffset(2, CY),
+                    Size = UDim2.fromOffset(110, 18),
+                    Color = "DimText",
+                    Z = 45
+                })
+
+                local Text = MakeText({
+                    Parent = Scroll,
+                    Text = tostring(Value),
+                    TextSize = 14,
+                    Anchor = Vector2.new(1, 0),
+                    Pos = UDim2.fromOffset(CW - 2, CY),
+                    Size = UDim2.fromOffset(CW - 118, 18),
+                    Color = "Text",
+                    Align = Enum.TextXAlignment.Right,
+                    Truncate = true,
+                    Z = 45
+                })
+
+                if OnTap then
+                    MakeButton({
+                        Parent = Scroll,
+                        Pos = UDim2.fromOffset(0, CY - 3),
+                        Size = UDim2.fromOffset(CW, 24),
+                        Z = 46
+                    }):Connect("MouseButton1Down", OnTap)
+                end
+
+                CY += 24
+
+                return Text
+            end
+
+            local function SetStatColor(Text, Color)
+                Text.Instance.TextColor3 = Color
+                Text:ChangeItemTheme({ TextColor3 = function() return Color end })
+            end
+
+            local function Action(Text, OnTap)
+                local Button = MakeFrame({
+                    Parent = Scroll,
+                    Pos = UDim2.fromOffset(2, CY),
+                    Size = UDim2.fromOffset(CW - 4, 28),
+                    Color = "Light",
+                    Round = 6,
+                    Clip = true,
+                    Z = 45
+                })
+
+                MakeText({
+                    Parent = Button.Instance,
+                    Text = Text,
+                    TextSize = 14,
+                    Size = UDim2.new(1, 0, 1, 0),
+                    Color = "Text",
+                    Align = Enum.TextXAlignment.Center,
+                    Z = 46
+                })
+
+                local Hit = MakeButton({
+                    Parent = Button.Instance,
+                    Z = 47
+                })
+
+                Button:OnHover(function()
+                    Button:Tween({ BackgroundColor3 = Library.Theme.Hover })
+                end, function()
+                    Button:Tween({ BackgroundColor3 = Library.Theme.Light })
+                end)
+
+                Hit:Connect("MouseButton1Down", OnTap)
+
+                CY += 34
+
+                return Button
+            end
+
+            -- account
+            Heading("Account")
+
+            Stat("User ID", LocalPlayer.UserId, function()
+                CopyText(LocalPlayer.UserId, "User ID")
+            end)
+
+            Stat("Account age", tostring(LocalPlayer.AccountAge) .. " days")
+
+            -- license (the key window result: Codexa:KeySystem fills Library.Key / Library.KeyInfo)
+            local KeyInfo = Library.KeyInfo
+            local UsedKey = Library.Key
+            local SavedKeyName = Library.KeyName
+
+            if type(KeyInfo) == "table" and UsedKey then
+                local Expires = KeyInfo.Expires
+                local Hwid = KeyInfo.Hwid or (Library.GetHwid and Library:GetHwid()) or "n/a"
+                local Plan = KeyInfo.Note or (Expires and "Standard" or "Lifetime")
+
+                local SavedOk, SavedFile = pcall(function()
+                    return isfile(Library:GetKeyPath(SavedKeyName or Params.Name))
+                end)
+
+                local AutoOn = SavedOk and SavedFile == true
+
+                Divider()
+                Heading("License")
+
+                local StatusStat = Stat("Status", "Active")
+                SetStatColor(StatusStat, KeyGreen)
+
+                Stat("Key", MaskKey(UsedKey))
+                Stat("Plan", Plan)
+                Stat("Expires", Expires and os.date("%d %b %Y, %H:%M", Expires) or "Never")
+
+                local LeftStat = Stat("Time left", Expires and FormatLeft(Expires - os.time()) or "Unlimited")
+
+                Stat("Device ID", ShortId(Hwid))
+
+                local AutoStat = Stat("Auto sign-in", AutoOn and "On" or "Off")
+                if AutoOn then SetStatColor(AutoStat, KeyGreen) end
+
+                CY += 6
+
+                Action("Copy key", function()
+                    CopyText(UsedKey, "Key")
+                end)
+
+                Action("Copy device ID", function()
+                    CopyText(Hwid, "Device ID")
+                end)
+
+                Action("Log out and forget key", function()
+                    Library:Dialog({
+                        Title = "Log out?",
+                        Content = "The saved key is removed and the menu closes. You will be asked for a key the next time you run the script.",
+                        Icon = "log-out",
+                        ConfirmText = "Log out",
+                        Danger = true,
+                        OnConfirm = function()
+                            Library:ForgetKey(SavedKeyName or Params.Name)
+                            Window:SetOpen(false)
+
+                            task.delay(Library.Animation.Time + 0.12, function()
+                                Library:Unload()
+                            end)
+                        end
+                    })
+                end)
+
+                MakeText({
+                    Parent = Scroll,
+                    Text = Expires and "When the key runs out the menu closes. Get a new key and run the script again."
+                        or "This key never expires. It stays tied to this device.",
+                    TextSize = 12,
+                    Pos = UDim2.fromOffset(2, CY),
+                    Size = UDim2.fromOffset(CW - 4, 32),
+                    Color = "DimText",
+                    Wrap = true,
+                    Z = 45
+                })
+
+                CY += 40
+
+                -- one tick per second: the countdown and its colors
+                Library:Thread(function()
+                    while task.wait(1) do
+                        if Library.Unloaded then return end
+                        if not Expires then continue end
+
+                        local Left = Expires - os.time()
+
+                        LeftStat.Instance.Text = FormatLeft(Left)
+
+                        if Left <= 0 then
+                            StatusStat.Instance.Text = "Expired"
+                            SetStatColor(StatusStat, KeyRed)
+                            SetStatColor(LeftStat, KeyRed)
+                        elseif Left < 86400 then
+                            StatusStat.Instance.Text = "Expiring soon"
+                            SetStatColor(StatusStat, KeyRed)
+                            SetStatColor(LeftStat, KeyRed)
+                        elseif Left < 3 * 86400 then
+                            StatusStat.Instance.Text = "Expiring soon"
+                            SetStatColor(StatusStat, KeyOrange)
+                            SetStatColor(LeftStat, KeyOrange)
+                        end
+                    end
+                end)
+            end
+
+            -- interface settings
+            Divider()
+            Heading("Interface")
+
+            MakeText({
+                Parent = Scroll,
+                Text = "Interface scale",
+                TextSize = 14,
+                Pos = UDim2.fromOffset(2, CY),
+                Size = UDim2.fromOffset(140, 18),
+                Color = "DimText",
+                Z = 45
+            })
+
+            ScaleValue = MakeText({
+                Parent = Scroll,
+                Text = "100%",
+                TextSize = 14,
+                Anchor = Vector2.new(1, 0),
+                Pos = UDim2.fromOffset(CW - 2, CY),
+                Size = UDim2.fromOffset(60, 18),
+                Color = "Text",
+                Align = Enum.TextXAlignment.Right,
+                Z = 45
+            })
+
+            local ScaleTrack = MakeFrame({
+                Parent = Scroll,
+                Pos = UDim2.fromOffset(2, CY + 28),
+                Size = UDim2.fromOffset(CW - 4, 8),
+                Color = "Light",
+                Round = 20,
+                Z = 45
+            })
+
+            ScaleFill = MakeFrame({
+                Parent = ScaleTrack.Instance,
+                Size = UDim2.new(0.5, 0, 1, 0),
+                Raw = Color3.new(1, 1, 1),
+                Round = 20,
+                Z = 46
+            })
+
+            Library:RegisterGradient(Library:Create("UIGradient", {
+                Parent = ScaleFill.Instance
+            }).Instance)
+
+            ScaleKnob = MakeFrame({
+                Parent = ScaleTrack.Instance,
+                Anchor = Vector2.new(0.5, 0.5),
+                Pos = UDim2.new(0.5, 0, 0.5, 0),
+                Size = UDim2.fromOffset(12, 12),
+                Raw = Color3.fromRGB(197, 197, 197),
+                Round = 20,
+                Z = 47
+            })
+
+            local ScaleHit = MakeButton({
+                Parent = Scroll,
+                Pos = UDim2.fromOffset(-4, CY + 22),
+                Size = UDim2.fromOffset(CW + 8, 22),
+                Z = 48
+            })
+
+            CY += 48
+
+            local ScaleGrab = false
+
+            local function ApplyScale(Input)
+                local Base = ScaleTrack.Instance
+                local Span = (Input.Position.X - Base.AbsolutePosition.X) / Base.AbsoluteSize.X
+
+                ScalePercent = Library:Round(50 + math.clamp(Span, 0, 1) * 100, 5)
+
+                local Normal = (ScalePercent - 50) / 100
+
+                ScaleValue.Instance.Text = tostring(ScalePercent) .. "%"
+                ScaleFill.Instance.Size = UDim2.new(Normal, 0, 1, 0)
+                ScaleKnob.Instance.Position = UDim2.new(Normal, 0, 0.5, 0)
+            end
+
+            ScaleHit:Connect("InputBegan", function(Input)
+                local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+                local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+                if not IsClick and not IsTouch then return end
+
+                ScaleGrab = true
+                ApplyScale(Input)
+            end)
+
+            Library:Connect(UserInputService.InputEnded, function(Input)
+                local IsClick = Input.UserInputType == Enum.UserInputType.MouseButton1
+                local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+                if (IsClick or IsTouch) and ScaleGrab then
+                    ScaleGrab = false
+                    Library.UserScale = ScalePercent / 100
+                    UpdateScale()
+
+                    if RefreshProfilePos then RefreshProfilePos() end
+                end
+            end)
+
+            Library:Connect(UserInputService.InputChanged, function(Input)
+                local IsMove = Input.UserInputType == Enum.UserInputType.MouseMovement
+                local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+
+                if (IsMove or IsTouch) and ScaleGrab then
+                    ApplyScale(Input)
+                end
+            end)
+
+            -- menu key (PC) / menu button (phone)
+            MakeText({
+                Parent = Scroll,
+                Text = Floating and "Menu button" or "Menu toggle",
+                TextSize = 14,
+                Anchor = Vector2.new(0, 0.5),
+                Pos = UDim2.fromOffset(2, CY + 10),
+                Size = UDim2.fromOffset(110, 20),
+                Color = "DimText",
+                Z = 45
+            })
+
+            local KeyIcon = MakeImage({
+                Parent = Scroll,
+                Icon = "command",
+                Anchor = Vector2.new(1, 0.5),
+                Pos = UDim2.fromOffset(CW - 2, CY + 10),
+                Size = UDim2.fromOffset(16, 16),
+                Color = "DimText",
+                Z = 45
+            })
+
+            local KeyIconHit = MakeButton({
+                Parent = Scroll,
+                Anchor = Vector2.new(1, 0.5),
+                Pos = UDim2.fromOffset(CW + 4, CY + 10),
+                Size = UDim2.fromOffset(26, 26),
+                Z = 48
+            })
+
+            CY += 34
+
+            KeyIconHit:OnHover(function()
+                KeyIcon:Tween({ ImageColor3 = Library.Theme.Text })
+            end, function()
+                KeyIcon:Tween({ ImageColor3 = Library.Theme.DimText })
+            end)
+
+            local KeyPanelW = 170
+
+            local KeyPanel = MakeFrame({
+                Parent = Library.UnusedHolder.Instance,
+                Size = UDim2.fromOffset(KeyPanelW, 72),
+                Color = "Section",
+                Round = 8,
+                Z = 46
+            })
+
+            KeyPanel.Instance.Visible = false
+
+            MakeText({
+                Parent = KeyPanel.Instance,
+                Text = Floating and "Menu button" or "Menu keybind",
+                TextSize = 12,
+                Pos = UDim2.fromOffset(11, 8),
+                Size = UDim2.fromOffset(KeyPanelW - 22, 14),
+                Color = "DimText",
+                Truncate = true,
+                Z = 47
+            })
+
+            local KeyBox = MakeFrame({
+                Parent = KeyPanel.Instance,
+                Pos = UDim2.fromOffset(9, 32),
+                Size = UDim2.fromOffset(KeyPanelW - 18, 30),
+                Color = "Light",
+                Round = 5,
+                Clip = true,
+                Z = 47
+            })
+
+            KeyText = MakeText({
+                Parent = KeyBox.Instance,
+                Text = Floating and "Reset position" or KeyName(Library.MenuKeybind),
+                TextSize = 13,
+                Size = UDim2.new(1, 0, 1, 0),
+                Color = "Text",
+                Align = Enum.TextXAlignment.Center,
+                Truncate = true,
+                Z = 48
+            })
+
+            local KeyBoxHit = MakeButton({
+                Parent = KeyBox.Instance,
+                Z = 49
+            })
+
+            local KeyState = {
+                IsOpen = false,
+                Debounce = false,
+                Picking = false,
+                Host = Profile
+            }
+
+            -- the keybind box opens on the LEFT of the icon: the icon sits at the right edge of the profile window
+            local function RetreatRight(Current)
+                return UDim2.fromOffset(Current.X.Offset + 8, Current.Y.Offset)
+            end
+
+            local function KeyPlace(Off)
+                local Anchor = KeyIcon.Instance
+                local PScale = Library:GetScreenScale()
+                local PX = Anchor.AbsolutePosition.X / PScale - KeyPanelW - 10 + (Off or 0)
+                local PY = (Anchor.AbsolutePosition.Y + GuiInset) / PScale - 4
+
+                return UDim2.fromOffset(PX, PY)
+            end
+
+            AttachPopup({
+                Popup = KeyState,
+                Frame = KeyPanel,
+                Level = 60,
+                GetAnchor = function()
+                    return KeyIconHit.Instance
+                end,
+                Place = KeyPlace,
+                From = 6,
+                To = -2,
+                Retreat = RetreatRight
+            })
+
+            KeyIconHit:Connect("MouseButton1Down", function()
+                KeyState:SetOpen(not KeyState.IsOpen)
+            end)
+
+            KeyBoxHit:Connect("MouseButton1Click", function()
+                if Floating then
+                    Library:ResetMobileLayout()
+                    KeyText.Instance.Text = "Done!"
+
+                    task.delay(1, function()
+                        if KeyText.Instance.Parent then
+                            KeyText.Instance.Text = "Reset position"
+                        end
+                    end)
+
+                    return
+                end
+
+                if KeyState.Picking then return end
+
+                KeyState.Picking = true
+                Library.Binding = true
+                KeyText.Instance.Text = ". . ."
+
+                task.wait()
+
+                local Connection
+
+                Connection = UserInputService.InputBegan:Connect(function(Input)
+                    if Input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+
+                    Connection:Disconnect()
+
+                    if Input.KeyCode ~= Enum.KeyCode.Escape then
+                        Library.MenuKeybind = Input.KeyCode
+                    end
+
+                    KeyText.Instance.Text = KeyName(Library.MenuKeybind)
+                    KeyState.Picking = false
+
+                    task.defer(function()
+                        Library.Binding = false
+                    end)
+                end)
+            end)
+
+            Action("Reset settings", function()
+                Library:Dialog({
+                    Title = "Reset settings?",
+                    Content = "Every option, the theme, the UI scale, the menu key and the window position go back to their defaults. Saved configs are not touched.",
+                    Icon = "triangle-alert",
+                    ConfirmText = "Reset",
+                    Danger = true,
+                    OnConfirm = function()
+                        Library:ResetSettings()
+                    end
+                })
+            end)
+
+            Action("Unload", function()
+                Library:Dialog({
+                    Title = "Unload Codexa?",
+                    Content = Library.AutoSaveEnabled
+                        and "The menu closes and everything it switched on is turned off. Your settings are saved and come back next time."
+                        or "The menu closes and everything it switched on is turned off.",
+                    Icon = "triangle-alert",
+                    ConfirmText = "Unload",
+                    Danger = true,
+                    OnConfirm = function()
+                        Window:SetOpen(false)
+
+                        task.delay(Library.Animation.Time + 0.12, function()
+                            Library:Unload()
+                        end)
+                    end
+                })
+            end)
+
+            Scroll.CanvasSize = UDim2.fromOffset(0, CY + 8)
+
+            -- open / close: the main window slides aside, the profile window slides out of it -------------------------
+
+            local function Layout()
+                local CScale = Library:GetScreenScale()
+                local Vp = workspace.CurrentCamera.ViewportSize
+                local Safe = Library:GetSafeInsets()
+                local ScreenW = (Vp.X - Safe.Left - Safe.Right) / CScale
+                local Total = W + ProfGap + ProfW
+
+                return Total <= ScreenW + 0.5, ScreenW, Safe.Left / CScale, Total
+            end
+
+            function Profile:SetOpen(Bool, Force)
+                if Profile.Debounce and not Force then return end
+                if Profile.IsOpen == Bool then return end
+
+                Profile.IsOpen = Bool
+                Profile.Debounce = true
+
+                local RootGui = Items.Root.Instance
+                local Pos = RootGui.Position
+                local Fits, ScreenW, Left, Total = Layout()
+
+                if Bool then
+                    Library:CloseAllPopups()
+                    LoadCharacter()
+
+                    Profile.Overlay = not Fits
+                    ShiftApplied = 0
+
+                    Viewport.Instance.ImageTransparency = 1
+
+                    if Fits then
+                        local Wanted = Pos.X.Offset - (ProfGap + ProfW) / 2
+                        local Clamped = math.clamp(Wanted, Left, math.max(Left, Left + ScreenW - Total))
+
+                        ShiftApplied = Pos.X.Offset - Clamped
+
+                        ProfileWin.Instance.Position = UDim2.fromOffset(W - 24, 0)
+
+                        Library:Tween({ Position = UDim2.fromOffset(Clamped, Pos.Y.Offset) }, SlideInfo, RootGui)
+                        Library:Tween({ Position = UDim2.fromOffset(W + ProfGap, 0) }, SlideInfo, ProfileWin.Instance)
+                    else
+                        ProfileWin.Instance.Position = UDim2.fromOffset(W + 6, 0)
+
+                        Library:Tween({ Position = UDim2.fromOffset(W - ProfW - 10, 0) }, SlideInfo, ProfileWin.Instance)
+                    end
+
+                    ProfileWin.Instance.Visible = true
+
+                    Library:Tween({ ImageTransparency = 0 }, TweenInfo.new(0.5), Viewport.Instance)
+
+                    ProfileWin:FadeDescendants(true, function()
+                        Profile.Debounce = false
+                    end)
+                else
+                    if not Profile.Overlay then
+                        local Back = math.clamp(Pos.X.Offset + ShiftApplied, Left, math.max(Left, Left + ScreenW - W))
+
+                        ShiftApplied = 0
+
+                        Library:Tween({ Position = UDim2.fromOffset(Back, Pos.Y.Offset) }, SlideInfo, RootGui)
+                        Library:Tween({ Position = UDim2.fromOffset(W - 24, 0) }, SlideInfo, ProfileWin.Instance)
+                    else
+                        Library:Tween({ Position = UDim2.fromOffset(W + 6, 0) }, SlideInfo, ProfileWin.Instance)
+                    end
+
+                    Library:Tween({ ImageTransparency = 1 }, TweenInfo.new(0.25), Viewport.Instance)
+
+                    ProfileWin:FadeDescendants(false, function()
+                        Profile.Debounce = false
+
+                        if Profile.IsOpen then return end
+
+                        ProfileWin.Instance.Visible = false
+                        ClearModel()
                     end)
                 end
-            })
-        end)
+            end
 
-        local function ProfilePlace(Extra)
-            local Anchor = Items.Avatar.Instance
-            local PScale = Library:GetScreenScale()
-            local Right = Anchor.AbsolutePosition.X + Anchor.AbsoluteSize.X
-            local X = Right / PScale - ProfileW
-            local Y = Anchor.AbsolutePosition.Y + Anchor.AbsoluteSize.Y + GuiInset
+            -- the scale changed while the profile window is open: make sure both windows still fit
+            RefreshProfilePos = function()
+                if not Profile.IsOpen then return end
 
-            return UDim2.fromOffset(X, Y / PScale + (Extra or 0))
-        end
+                local Fits, ScreenW, Left, Total = Layout()
+                local RootGui = Items.Root.Instance
 
-        RefreshProfilePos = function()
-            if Profile.IsOpen then
-                ProfilePanel.Instance.Position = ProfilePlace(10)
+                if Fits then
+                    Profile.Overlay = false
+
+                    local X = math.clamp(RootGui.Position.X.Offset, Left, math.max(Left, Left + ScreenW - Total))
+
+                    RootGui.Position = UDim2.fromOffset(X, RootGui.Position.Y.Offset)
+                    ProfileWin.Instance.Position = UDim2.fromOffset(W + ProfGap, 0)
+                else
+                    Profile.Overlay = true
+                    ProfileWin.Instance.Position = UDim2.fromOffset(W - ProfW - 10, 0)
+                end
             end
         end
-
-        AttachPopup({
-            Popup = Profile,
-            Frame = ProfilePanel,
-            Level = 45,
-            GetAnchor = function()
-                return Items.ProfileHit.Instance
-            end,
-            Place = ProfilePlace,
-            From = -2,
-            To = 10,
-            HoldOpen = function()
-                return KeyState.IsOpen
-            end
-        })
 
         Window.Profile = Profile
 
@@ -5593,6 +6200,7 @@ local Library = { } do
             end
 
             if not Bool then
+                if Profile.IsOpen then Profile:SetOpen(false, true) end
                 Library:CloseAllPopups()
             end
 
