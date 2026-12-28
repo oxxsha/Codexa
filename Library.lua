@@ -5703,7 +5703,8 @@ local Library = { } do
 
             Scroll.CanvasSize = UDim2.fromOffset(0, CY + 8)
 
-            -- open / close: the main window slides aside, the profile window slides out of it -------------------------
+            -- open / close: only the main window slides aside (the pill below it stays where it is) and the profile window
+            -- slides out next to it. The resize grip belongs to the main window, so it travels with it. -----------------
 
             local function Layout()
                 local CScale = Library:GetScreenScale()
@@ -5715,6 +5716,35 @@ local Library = { } do
                 return Total <= ScreenW + 0.5, ScreenW, Safe.Left / CScale, Total
             end
 
+            -- how far the main window has to move left so both windows are centred on the pill and stay on the screen
+            -- (nil: the screen is too narrow for two windows side by side)
+            local function SideShift()
+                local Fits, ScreenW, Left = Layout()
+
+                if not Fits then return nil end
+
+                local RootX = Items.Root.Instance.Position.X.Offset
+                local Pair = ProfGap + ProfW
+                local Lo = Pair - (Left + ScreenW - RootX - W)
+                local Hi = RootX - Left
+
+                return math.max(math.min(math.max(Pair / 2, Lo), Hi), 0)
+            end
+
+            local function MoveMain(Shift, Info)
+                Info = Info or TweenInfo.new(0)
+
+                Library:Tween({ Position = UDim2.fromOffset(MainX - Shift, 0) }, Info, Items.Main.Instance)
+
+                if Items.GripArc then
+                    Library:Tween({ Position = UDim2.fromOffset(W - 12 - Shift, H - 12) }, Info, Items.GripArc.Instance)
+                end
+
+                if Items.Grip then
+                    Library:Tween({ Position = UDim2.fromOffset(W - 40 - Shift, H - 40) }, Info, Items.Grip.Instance)
+                end
+            end
+
             function Profile:SetOpen(Bool, Force)
                 if Profile.Debounce and not Force then return end
                 if Profile.IsOpen == Bool then return end
@@ -5722,29 +5752,22 @@ local Library = { } do
                 Profile.IsOpen = Bool
                 Profile.Debounce = true
 
-                local RootGui = Items.Root.Instance
-                local Pos = RootGui.Position
-                local Fits, ScreenW, Left, Total = Layout()
-
                 if Bool then
                     Library:CloseAllPopups()
                     LoadCharacter()
 
-                    Profile.Overlay = not Fits
-                    ShiftApplied = 0
+                    local Shift = SideShift()
+
+                    Profile.Overlay = Shift == nil
+                    ShiftApplied = Shift or 0
 
                     Viewport.Instance.ImageTransparency = 1
 
-                    if Fits then
-                        local Wanted = Pos.X.Offset - (ProfGap + ProfW) / 2
-                        local Clamped = math.clamp(Wanted, Left, math.max(Left, Left + ScreenW - Total))
-
-                        ShiftApplied = Pos.X.Offset - Clamped
-
+                    if Shift then
                         ProfileWin.Instance.Position = UDim2.fromOffset(W - 24, 0)
 
-                        Library:Tween({ Position = UDim2.fromOffset(Clamped, Pos.Y.Offset) }, SlideInfo, RootGui)
-                        Library:Tween({ Position = UDim2.fromOffset(W + ProfGap, 0) }, SlideInfo, ProfileWin.Instance)
+                        MoveMain(Shift, SlideInfo)
+                        Library:Tween({ Position = UDim2.fromOffset(W + ProfGap - Shift, 0) }, SlideInfo, ProfileWin.Instance)
                     else
                         ProfileWin.Instance.Position = UDim2.fromOffset(W + 6, 0)
 
@@ -5760,11 +5783,9 @@ local Library = { } do
                     end)
                 else
                     if not Profile.Overlay then
-                        local Back = math.clamp(Pos.X.Offset + ShiftApplied, Left, math.max(Left, Left + ScreenW - W))
-
                         ShiftApplied = 0
 
-                        Library:Tween({ Position = UDim2.fromOffset(Back, Pos.Y.Offset) }, SlideInfo, RootGui)
+                        MoveMain(0, SlideInfo)
                         Library:Tween({ Position = UDim2.fromOffset(W - 24, 0) }, SlideInfo, ProfileWin.Instance)
                     else
                         Library:Tween({ Position = UDim2.fromOffset(W + 6, 0) }, SlideInfo, ProfileWin.Instance)
@@ -5787,18 +5808,19 @@ local Library = { } do
             RefreshProfilePos = function()
                 if not Profile.IsOpen then return end
 
-                local Fits, ScreenW, Left, Total = Layout()
-                local RootGui = Items.Root.Instance
+                local Shift = SideShift()
 
-                if Fits then
+                if Shift then
                     Profile.Overlay = false
+                    ShiftApplied = Shift
 
-                    local X = math.clamp(RootGui.Position.X.Offset, Left, math.max(Left, Left + ScreenW - Total))
-
-                    RootGui.Position = UDim2.fromOffset(X, RootGui.Position.Y.Offset)
-                    ProfileWin.Instance.Position = UDim2.fromOffset(W + ProfGap, 0)
+                    MoveMain(Shift)
+                    ProfileWin.Instance.Position = UDim2.fromOffset(W + ProfGap - Shift, 0)
                 else
                     Profile.Overlay = true
+                    ShiftApplied = 0
+
+                    MoveMain(0)
                     ProfileWin.Instance.Position = UDim2.fromOffset(W - ProfW - 10, 0)
                 end
             end
@@ -6155,7 +6177,7 @@ local Library = { } do
                 Window.Current:SetVisual(Bool)
             end
 
-            if Profile.IsOpen then Profile:SetOpen(false) end
+            if Profile.IsOpen then Profile:SetOpen(false, true) end
             Library:CloseAllPopups()
 
             local Sub = Window.Current and Window.Current.Current
