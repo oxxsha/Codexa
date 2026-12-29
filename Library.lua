@@ -6534,24 +6534,29 @@ local Library = { } do
 
         -- In-window notices ---------------------------------------------------------------------------------------------
         -- Window:Notice({ Level = "info" | "success" | "warning" | "danger", Title = "...", Text = "...", Duration = 6, Key = "x" })
-        -- A banner that slides in at the top of the window (not a screen notification). The same Key refreshes the banner that
-        -- is already there instead of stacking a second one; at most three banners are visible at once.
+        -- A small banner in the bottom right corner of the window (not a screen notification). The same Key refreshes the banner
+        -- that is already there instead of stacking a second one; at most three banners are visible at once.
         do
-            local NoticeW = math.min(W - 40, 430)
-            local TopY = 62
+            local NoticeW = math.min(W - 36, 300)
+            local BodyW = NoticeW - 38 - 30
+            local Margin = 18
+            local Gap = 6
             local Active = { }
 
+            local function Quick(Seconds)
+                return TweenInfo.new(Library.ReduceMotion and 0.01 or Seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            end
+
+            -- newest at the bottom, older ones are pushed up
             local function Relayout()
-                local Y = TopY
+                local Y = H - Margin
 
-                for _, Notice in Active do
-                    Library:Tween(
-                        { Position = UDim2.fromOffset(W / 2, Y) },
-                        TweenInfo.new(Library.ReduceMotion and 0.01 or 0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                        Notice.Gui.Instance
-                    )
+                for Index = #Active, 1, -1 do
+                    local Notice = Active[Index]
 
-                    Y += Notice.Height + 8
+                    Library:Tween({ Position = UDim2.fromOffset(W - Margin, Y) }, Quick(0.25), Notice.Gui.Instance)
+
+                    Y -= Notice.Height + Gap
                 end
             end
 
@@ -6580,8 +6585,9 @@ local Library = { } do
                     Active[1].Close(true)
                 end
 
-                local Bounds = Text ~= "" and MeasureText(Text, 14, NoticeW - 84, UiFont) or Vector2.zero
-                local Height = 14 + 20 + (Text ~= "" and Bounds.Y + 4 or 0) + 18
+                -- first guess of the text height; the real one is read from TextBounds below
+                local Bounds = Text ~= "" and MeasureText(Text, 13, BodyW - 8, UiFont) or Vector2.zero
+                local Height = 29 + (Text ~= "" and math.ceil(Bounds.Y) or 0) + 12
 
                 local Notice = {
                     Key = Key,
@@ -6593,8 +6599,8 @@ local Library = { } do
                 local Gui = Library:Create("CanvasGroup", {
                     Parent = Items.Main.Instance,
                     Name = "\0",
-                    AnchorPoint = Vector2.new(0.5, 0),
-                    Position = UDim2.fromOffset(W / 2, TopY - 12),
+                    AnchorPoint = Vector2.new(1, 1),
+                    Position = UDim2.fromOffset(W - Margin, H - Margin + 12),
                     Size = UDim2.fromOffset(NoticeW, Height),
                     BackgroundColor3 = Library.Theme.Element,
                     BorderSizePixel = 0,
@@ -6605,19 +6611,18 @@ local Library = { } do
 
                 Notice.Gui = Gui
 
-                Corner(Gui.Instance, 10)
+                Corner(Gui.Instance, 9)
 
                 Library:Create("UIStroke", {
                     Parent = Gui.Instance,
                     Color = Style.Color,
                     Thickness = 1,
-                    Transparency = 0.55
+                    Transparency = 0.6
                 })
 
-                MakeFrame({
+                local SideBar = MakeFrame({
                     Parent = Gui.Instance,
-                    Pos = UDim2.fromOffset(0, 0),
-                    Size = UDim2.fromOffset(4, Height),
+                    Size = UDim2.fromOffset(3, Height),
                     Raw = Style.Color,
                     Z = 51
                 })
@@ -6625,8 +6630,8 @@ local Library = { } do
                 MakeImage({
                     Parent = Gui.Instance,
                     Icon = Params.Icon or Style.Icon,
-                    Pos = UDim2.fromOffset(18, 13),
-                    Size = UDim2.fromOffset(20, 20),
+                    Pos = UDim2.fromOffset(14, 10),
+                    Size = UDim2.fromOffset(17, 17),
                     Raw = Style.Color,
                     Z = 52
                 })
@@ -6634,10 +6639,10 @@ local Library = { } do
                 MakeText({
                     Parent = Gui.Instance,
                     Text = Title,
-                    TextSize = 15,
+                    TextSize = 14,
                     Bold = true,
-                    Pos = UDim2.fromOffset(48, 13),
-                    Size = UDim2.fromOffset(NoticeW - 48 - 40, 20),
+                    Pos = UDim2.fromOffset(38, 9),
+                    Size = UDim2.fromOffset(NoticeW - 38 - 30, 19),
                     Color = "Text",
                     Truncate = true,
                     Z = 52
@@ -6647,23 +6652,44 @@ local Library = { } do
                     local Body = MakeText({
                         Parent = Gui.Instance,
                         Text = Text,
-                        TextSize = 14,
-                        Pos = UDim2.fromOffset(48, 35),
-                        Size = UDim2.fromOffset(NoticeW - 84, Bounds.Y),
+                        TextSize = 13,
+                        Pos = UDim2.fromOffset(38, 29),
+                        Size = UDim2.fromOffset(BodyW, math.ceil(Bounds.Y)),
                         Color = "DimText",
                         Wrap = true,
                         Z = 52
                     })
 
                     Body.Instance.TextYAlignment = Enum.TextYAlignment.Top
+
+                    -- the measured height can be a line short (the text got cut off): follow what the label really needs
+                    local function Fit()
+                        local Real = math.ceil(Body.Instance.TextBounds.Y)
+
+                        if Real <= 0 or Notice.Closed then return end
+
+                        local NewHeight = 29 + Real + 12
+
+                        if NewHeight == Notice.Height then return end
+
+                        Notice.Height = NewHeight
+                        Body.Instance.Size = UDim2.fromOffset(BodyW, Real)
+                        Gui.Instance.Size = UDim2.fromOffset(NoticeW, NewHeight)
+                        SideBar.Instance.Size = UDim2.fromOffset(3, NewHeight)
+
+                        Relayout()
+                    end
+
+                    Library:Connect(Body.Instance:GetPropertyChangedSignal("TextBounds"), Fit)
+                    task.defer(Fit)
                 end
 
                 local CloseIcon = MakeImage({
                     Parent = Gui.Instance,
                     Icon = "x",
                     Anchor = Vector2.new(1, 0),
-                    Pos = UDim2.new(1, -14, 0, 15),
-                    Size = UDim2.fromOffset(14, 14),
+                    Pos = UDim2.new(1, -10, 0, 12),
+                    Size = UDim2.fromOffset(12, 12),
                     Color = "DimText",
                     Z = 53
                 })
@@ -6671,8 +6697,8 @@ local Library = { } do
                 local CloseHit = MakeButton({
                     Parent = Gui.Instance,
                     Anchor = Vector2.new(1, 0),
-                    Pos = UDim2.new(1, -8, 0, 9),
-                    Size = UDim2.fromOffset(26, 26),
+                    Pos = UDim2.new(1, -4, 0, 6),
+                    Size = UDim2.fromOffset(24, 24),
                     Z = 54
                 })
 
@@ -6685,24 +6711,20 @@ local Library = { } do
                 local Bar = MakeFrame({
                     Parent = Gui.Instance,
                     Anchor = Vector2.new(0, 1),
-                    Pos = UDim2.new(0, 4, 1, 0),
-                    Size = UDim2.new(1, -4, 0, 3),
+                    Pos = UDim2.new(0, 3, 1, 0),
+                    Size = UDim2.new(1, -3, 0, 2),
                     Raw = Style.Color,
                     Alpha = 0.35,
                     Z = 52
                 })
-
-                local function Quick(Seconds)
-                    return TweenInfo.new(Library.ReduceMotion and 0.01 or Seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-                end
 
                 function Notice.Restart(Seconds)
                     Notice.Token += 1
 
                     local Token = Notice.Token
 
-                    Bar.Instance.Size = UDim2.new(1, -4, 0, 3)
-                    Library:Tween({ Size = UDim2.new(0, 0, 0, 3) }, TweenInfo.new(Seconds, Enum.EasingStyle.Linear), Bar.Instance)
+                    Bar.Instance.Size = UDim2.new(1, -3, 0, 2)
+                    Library:Tween({ Size = UDim2.new(0, 0, 0, 2) }, TweenInfo.new(Seconds, Enum.EasingStyle.Linear), Bar.Instance)
 
                     task.delay(Seconds, function()
                         if Notice.Token == Token then
@@ -6722,7 +6744,7 @@ local Library = { } do
                     local Pos = Gui.Instance.Position
 
                     Library:Tween(
-                        { GroupTransparency = 1, Position = UDim2.fromOffset(Pos.X.Offset, Pos.Y.Offset - 8) },
+                        { GroupTransparency = 1, Position = UDim2.fromOffset(Pos.X.Offset + 10, Pos.Y.Offset) },
                         Quick(Instant and 0.01 or 0.18),
                         Gui.Instance
                     )
@@ -6740,21 +6762,9 @@ local Library = { } do
 
                 table.insert(Active, Notice)
 
-                -- slide in from slightly above its resting place
-                local Y = TopY
+                Relayout()
 
-                for _, Other in Active do
-                    if Other == Notice then break end
-                    Y += Other.Height + 8
-                end
-
-                Gui.Instance.Position = UDim2.fromOffset(W / 2, Y - 12)
-
-                Library:Tween(
-                    { GroupTransparency = 0, Position = UDim2.fromOffset(W / 2, Y) },
-                    Quick(0.28),
-                    Gui.Instance
-                )
+                Library:Tween({ GroupTransparency = 0 }, Quick(0.25), Gui.Instance)
 
                 Notice.Restart(Duration)
 
