@@ -7958,7 +7958,7 @@ local Library = { } do
         })
 
         local HeaderTextW = math.ceil(MeasureText(Section.Name, 15, 240, UiFont).X)
-        local HeaderW = HeaderTextW + 35
+        local HeaderW = HeaderTextW + 38 + math.ceil(HeaderTextW * 0.14)
 
         Items.Header = MakeFrame({
             Parent = Items.Holder.Instance,
@@ -7983,7 +7983,7 @@ local Library = { } do
             TextSize = 15,
             Anchor = Vector2.new(0, 0.5),
             Pos = UDim2.new(0, 22, 0.5, 1),
-            Size = UDim2.fromOffset(HeaderTextW + 6, 20),
+            Size = UDim2.fromOffset(HeaderTextW + math.ceil(HeaderTextW * 0.14) + 6, 20),
             Color = "Text",
             Z = 4
         })
@@ -8003,9 +8003,9 @@ local Library = { } do
             if Bounds <= 0 then return end
 
             HeaderTextW = Bounds
-            HeaderW = Bounds + 35
+            HeaderW = Bounds + 38 + math.ceil(Bounds * 0.14)
 
-            Items.Label.Instance.Size = UDim2.fromOffset(Bounds + 6, 20)
+            Items.Label.Instance.Size = UDim2.fromOffset(Bounds + math.ceil(Bounds * 0.14) + 6, 20)
             Items.Header.Instance.Size = UDim2.fromOffset(HeaderW, 25)
             Items.HeaderFill.Instance.Size = UDim2.fromOffset(HeaderW, 10)
         end
