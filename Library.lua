@@ -587,6 +587,14 @@ local Library = { } do
         Direction = Enum.EasingDirection.Out
     }
 
+    -- Codexa:SetReduceMotion(true) makes the interface animations (almost) instant: kinder to weak executors and phones.
+    Library.ReduceMotion = false
+
+    Library.SetReduceMotion = function(Self, Bool)
+        Library.ReduceMotion = Bool == true
+        Library.Animation.Time = Library.ReduceMotion and 0.01 or 0.25
+    end
+
     Library.Create = function(Self, Class, Properties)
         local Data = {
             Class = Class,
@@ -3994,6 +4002,12 @@ local Library = { } do
         end
 
         local CardH = 38 + (Content ~= "" and Bounds.Y + 6 or 0) + 18
+        local ActionsY = CardH - 18
+        local Actions = type(Params.Actions) == "table" and Params.Actions or { }
+
+        if #Actions > 3 then Actions = { Actions[1], Actions[2], Actions[3] } end
+        if #Actions > 0 then CardH += 32 end
+
         local Items = { }
 
         Items.Frame = MakeFrame({
@@ -4140,6 +4154,55 @@ local Library = { } do
         end
 
         Items.CloseHit:Connect("MouseButton1Down", Dismiss)
+
+        -- Actions = { { Text = "Undo", Callback = function() end }, ... } (up to three buttons under the text)
+        if #Actions > 0 then
+            local Gap = 8
+            local ButtonW = (CardW - 26 - Gap * (#Actions - 1)) / #Actions
+
+            for Index, Action in Actions do
+                local Button = MakeFrame({
+                    Parent = Items.Frame.Instance,
+                    Pos = UDim2.fromOffset(13 + (Index - 1) * (ButtonW + Gap), ActionsY),
+                    Size = UDim2.fromOffset(ButtonW, 26),
+                    Color = "Element",
+                    Round = 6,
+                    Z = 81
+                })
+
+                MakeText({
+                    Parent = Button.Instance,
+                    Text = tostring(Action.Text or Action.Name or "OK"),
+                    TextSize = 13,
+                    Size = UDim2.new(1, 0, 1, 0),
+                    Color = "Text",
+                    Align = Enum.TextXAlignment.Center,
+                    Truncate = true,
+                    Z = 82
+                })
+
+                local Hit = MakeButton({
+                    Parent = Button.Instance,
+                    Z = 83
+                })
+
+                Button:OnHover(function()
+                    Button:Tween({ BackgroundColor3 = Library.Theme.Light })
+                end, function()
+                    Button:Tween({ BackgroundColor3 = Library.Theme.Element })
+                end)
+
+                Hit:Connect("MouseButton1Down", function()
+                    if Notif.Dead then return end
+
+                    if type(Action.Callback) == "function" then
+                        Library:SafeCall(Action.Callback)
+                    end
+
+                    Dismiss()
+                end)
+            end
+        end
 
         local Countdown = TweenInfo.new(Duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
         Library:Tween({ Size = UDim2.new(0, 0, 1, 0) }, Countdown, Items.BarFill.Instance)
@@ -4643,10 +4706,35 @@ local Library = { } do
             Parent = Items.Search.Instance,
             Placeholder = "search",
             Pos = UDim2.fromOffset(30, -1),
-            Size = UDim2.new(1, -38, 1, 0),
+            Size = UDim2.new(1, -62, 1, 0),
             TextSize = 15,
             Z = 4
         })
+
+        -- opens the command palette (Ctrl+K on a keyboard)
+        Items.PaletteIcon = MakeImage({
+            Parent = Items.Search.Instance,
+            Icon = "command",
+            Anchor = Vector2.new(1, 0.5),
+            Pos = UDim2.new(1, -7, 0.5, 0),
+            Size = UDim2.fromOffset(15, 15),
+            Color = "DimText",
+            Z = 4
+        })
+
+        Items.PaletteHit = MakeButton({
+            Parent = Items.Search.Instance,
+            Anchor = Vector2.new(1, 0.5),
+            Pos = UDim2.new(1, -2, 0.5, 0),
+            Size = UDim2.fromOffset(26, 26),
+            Z = 6
+        })
+
+        Items.PaletteHit:OnHover(function()
+            Items.PaletteIcon:Tween({ ImageColor3 = Library.Theme.Text })
+        end, function()
+            Items.PaletteIcon:Tween({ ImageColor3 = Library.Theme.DimText })
+        end)
 
         Items.Username = MakeText({
             Parent = Items.TopBar.Instance,
@@ -4751,7 +4839,11 @@ local Library = { } do
             local KeyOrange = Color3.fromRGB(255, 170, 60)
             local KeyRed = Color3.fromRGB(235, 87, 87)
 
-            local SlideInfo = TweenInfo.new(0.45, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            local SlideBase = TweenInfo.new(0.45, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+
+            local function GetSlide()
+                return Library.ReduceMotion and TweenInfo.new(0.01) or SlideBase
+            end
 
             local ProfileWin = MakeFrame({
                 Parent = Items.Root.Instance,
@@ -5131,11 +5223,45 @@ local Library = { } do
                 Text = "@" .. LocalPlayer.Name,
                 TextSize = 13,
                 Pos = UDim2.fromOffset(ProfPad + 2, ProfPad + CardH + 33),
-                Size = UDim2.fromOffset(Inner - 4, 16),
+                Size = UDim2.fromOffset(Inner - 124, 16),
                 Color = "DimText",
                 Truncate = true,
                 Z = 42
             })
+
+            local StatText = MakeText({
+                Parent = ProfileWin.Instance,
+                Text = "",
+                TextSize = 12,
+                Anchor = Vector2.new(1, 0),
+                Pos = UDim2.fromOffset(ProfW - ProfPad - 2, ProfPad + CardH + 34),
+                Size = UDim2.fromOffset(120, 14),
+                Color = "DimText",
+                Align = Enum.TextXAlignment.Right,
+                Z = 42
+            })
+
+            local FrameCount = 0
+
+            Library:Connect(RunService.RenderStepped, function()
+                FrameCount += 1
+            end)
+
+            Library:Thread(function()
+                while task.wait(1) do
+                    if Library.Unloaded then return end
+
+                    if ProfileWin.Instance.Visible then
+                        local Ok, Ping = pcall(function()
+                            return StatsService.Network.ServerStatsItem["Data Ping"]:GetValue()
+                        end)
+
+                        StatText.Instance.Text = FrameCount .. " fps" .. (Ok and (" / " .. math.floor(Ping + 0.5) .. " ms") or "")
+                    end
+
+                    FrameCount = 0
+                end
+            end)
 
             MakeFrame({
                 Parent = ProfileWin.Instance,
@@ -5669,6 +5795,64 @@ local Library = { } do
                 end)
             end)
 
+            MakeText({
+                Parent = Scroll,
+                Text = "Reduce animations",
+                TextSize = 14,
+                Anchor = Vector2.new(0, 0.5),
+                Pos = UDim2.fromOffset(2, CY + 10),
+                Size = UDim2.fromOffset(150, 20),
+                Color = "DimText",
+                Z = 45
+            })
+
+            local Switch = MakeFrame({
+                Parent = Scroll,
+                Anchor = Vector2.new(1, 0.5),
+                Pos = UDim2.fromOffset(CW - 2, CY + 10),
+                Size = UDim2.fromOffset(34, 18),
+                Color = "Light",
+                Round = 9,
+                Z = 45
+            })
+
+            local SwitchKnob = MakeFrame({
+                Parent = Switch.Instance,
+                Anchor = Vector2.new(0, 0.5),
+                Pos = UDim2.new(0, 3, 0.5, 0),
+                Size = UDim2.fromOffset(12, 12),
+                Raw = Color3.fromRGB(235, 235, 235),
+                Round = 6,
+                Z = 46
+            })
+
+            local SwitchHit = MakeButton({
+                Parent = Switch.Instance,
+                Z = 47
+            })
+
+            local function PaintSwitch(Instant)
+                local On = Library.ReduceMotion
+                local Info = TweenInfo.new(Instant and 0 or 0.15, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+
+                Switch:ChangeItemTheme({ BackgroundColor3 = On and "Accent" or "Light" })
+                Library:Tween({ Position = UDim2.new(0, On and 19 or 3, 0.5, 0) }, Info, SwitchKnob.Instance)
+                Library:Tween({ BackgroundColor3 = On and Library.Theme.Accent or Library.Theme.Light }, Info, Switch.Instance)
+            end
+
+            PaintSwitch(true)
+
+            SwitchHit:Connect("MouseButton1Down", function()
+                Library:SetReduceMotion(not Library.ReduceMotion)
+                PaintSwitch()
+            end)
+
+            table.insert(Library.ResetHooks, function()
+                PaintSwitch(true)
+            end)
+
+            CY += 34
+
             Action("Reset settings", function()
                 Library:Dialog({
                     Title = "Reset settings?",
@@ -5766,12 +5950,12 @@ local Library = { } do
                     if Shift then
                         ProfileWin.Instance.Position = UDim2.fromOffset(W - 24, 0)
 
-                        MoveMain(Shift, SlideInfo)
-                        Library:Tween({ Position = UDim2.fromOffset(W + ProfGap - Shift, 0) }, SlideInfo, ProfileWin.Instance)
+                        MoveMain(Shift, GetSlide())
+                        Library:Tween({ Position = UDim2.fromOffset(W + ProfGap - Shift, 0) }, GetSlide(), ProfileWin.Instance)
                     else
                         ProfileWin.Instance.Position = UDim2.fromOffset(W + 6, 0)
 
-                        Library:Tween({ Position = UDim2.fromOffset(W - ProfW - 10, 0) }, SlideInfo, ProfileWin.Instance)
+                        Library:Tween({ Position = UDim2.fromOffset(W - ProfW - 10, 0) }, GetSlide(), ProfileWin.Instance)
                     end
 
                     ProfileWin.Instance.Visible = true
@@ -5785,10 +5969,10 @@ local Library = { } do
                     if not Profile.Overlay then
                         ShiftApplied = 0
 
-                        MoveMain(0, SlideInfo)
-                        Library:Tween({ Position = UDim2.fromOffset(W - 24, 0) }, SlideInfo, ProfileWin.Instance)
+                        MoveMain(0, GetSlide())
+                        Library:Tween({ Position = UDim2.fromOffset(W - 24, 0) }, GetSlide(), ProfileWin.Instance)
                     else
-                        Library:Tween({ Position = UDim2.fromOffset(W + 6, 0) }, SlideInfo, ProfileWin.Instance)
+                        Library:Tween({ Position = UDim2.fromOffset(W + 6, 0) }, GetSlide(), ProfileWin.Instance)
                     end
 
                     Library:Tween({ ImageTransparency = 1 }, TweenInfo.new(0.25), Viewport.Instance)
@@ -6178,6 +6362,7 @@ local Library = { } do
             end
 
             if Profile.IsOpen then Profile:SetOpen(false, true) end
+            if Window.Palette and Window.Palette.IsOpen then Window.Palette:Close(true) end
             Library:CloseAllPopups()
 
             local Sub = Window.Current and Window.Current.Current
@@ -6249,6 +6434,381 @@ local Library = { } do
                 Window:SetOpen(not Window.IsOpen)
             end
         end)
+
+        -- Command palette (Ctrl+K, or the small command icon in the search box) --------------------------------------------
+        -- A search box that jumps to any tab, sub tab or control of this window. Up / Down move, Enter opens, Esc closes.
+        do
+            local PalW = 420
+            local RowH = 38
+            local MaxRows = 6
+            local HeadH = 56
+            local ArrowKeys = { }
+
+            local Palette = {
+                IsOpen = false,
+                Results = { },
+                Index = 1
+            }
+
+            local Panel = Library:Create("CanvasGroup", {
+                Parent = Items.Root.Instance,
+                Name = "\0",
+                AnchorPoint = Vector2.new(0.5, 0),
+                Position = UDim2.fromOffset(W / 2, 70),
+                Size = UDim2.fromOffset(PalW, HeadH),
+                BackgroundColor3 = Library.Theme.Section,
+                BorderSizePixel = 0,
+                GroupTransparency = 1,
+                Visible = false,
+                Active = true,
+                ZIndex = 60
+            }):AddToTheme({ BackgroundColor3 = "Section" })
+
+            Corner(Panel.Instance, 12)
+
+            Library:Create("UIStroke", {
+                Parent = Panel.Instance,
+                Color = Library.Theme.Element,
+                Thickness = 1
+            }):AddToTheme({ Color = "Element" })
+
+            MakeImage({
+                Parent = Panel.Instance,
+                Icon = "search",
+                Pos = UDim2.fromOffset(16, 19),
+                Size = UDim2.fromOffset(18, 18),
+                Color = "DimText",
+                Z = 62
+            })
+
+            local Input = MakeInput({
+                Parent = Panel.Instance,
+                Placeholder = "Jump to a tab or feature...",
+                Pos = UDim2.fromOffset(44, 0),
+                Size = UDim2.new(1, -60, 0, HeadH - 2),
+                TextSize = 16,
+                Z = 62
+            })
+
+            MakeFrame({
+                Parent = Panel.Instance,
+                Pos = UDim2.fromOffset(0, HeadH - 1),
+                Size = UDim2.fromOffset(PalW, 1),
+                Color = "Element",
+                Z = 62
+            })
+
+            local EmptyText = MakeText({
+                Parent = Panel.Instance,
+                Text = "No results",
+                TextSize = 14,
+                Pos = UDim2.fromOffset(18, HeadH + 12),
+                Size = UDim2.fromOffset(PalW - 36, 18),
+                Color = "DimText",
+                Z = 62
+            })
+
+            EmptyText.Instance.Visible = false
+
+            local Rows = { }
+
+            local function GoTo(Entry)
+                if not Entry then return end
+
+                Palette:Close()
+
+                local Sub = Entry.SubTab
+
+                if Sub and Sub.Tab then
+                    Sub.Tab:Select()
+                    Sub:Select()
+                end
+            end
+
+            local function Paint()
+                for Index, Row in Rows do
+                    local Selected = Index == Palette.Index
+
+                    Row.Frame.Instance.BackgroundTransparency = Selected and 0 or 1
+                    Row.Name.Instance.TextColor3 = Selected and Library.Theme.Text or Library.Theme.Text
+                    Row.Path.Instance.TextColor3 = Library.Theme.DimText
+                end
+            end
+
+            for Index = 1, MaxRows do
+                local Row = { }
+
+                Row.Frame = MakeFrame({
+                    Parent = Panel.Instance,
+                    Pos = UDim2.fromOffset(6, HeadH + 4 + (Index - 1) * RowH),
+                    Size = UDim2.fromOffset(PalW - 12, RowH - 2),
+                    Color = "Element",
+                    Round = 8,
+                    Z = 62
+                })
+
+                Row.Frame.Instance.Visible = false
+
+                Row.Name = MakeText({
+                    Parent = Row.Frame.Instance,
+                    Text = "",
+                    TextSize = 15,
+                    Pos = UDim2.fromOffset(12, 3),
+                    Size = UDim2.new(1, -24, 0, 18),
+                    Color = "Text",
+                    Truncate = true,
+                    Z = 63
+                })
+
+                Row.Path = MakeText({
+                    Parent = Row.Frame.Instance,
+                    Text = "",
+                    TextSize = 12,
+                    Pos = UDim2.fromOffset(12, 20),
+                    Size = UDim2.new(1, -24, 0, 14),
+                    Color = "DimText",
+                    Truncate = true,
+                    Z = 63
+                })
+
+                Row.Hit = MakeButton({
+                    Parent = Row.Frame.Instance,
+                    Z = 64
+                })
+
+                Row.Hit:OnHover(function()
+                    if Palette.Index ~= Index then
+                        Palette.Index = Index
+                        Paint()
+                    end
+                end, function() end)
+
+                Row.Hit:Connect("MouseButton1Down", function()
+                    GoTo(Palette.Results[Index])
+                end)
+
+                Rows[Index] = Row
+            end
+
+            local function Collect(Query)
+                Query = string.lower(Query)
+
+                local Found = { }
+                local Seen = { }
+
+                local function Add(Name, Path, Sub, Score)
+                    local Key = tostring(Sub) .. "|" .. Name
+
+                    if Seen[Key] then return end
+                    Seen[Key] = true
+
+                    table.insert(Found, {
+                        Name = Name,
+                        Path = Path,
+                        SubTab = Sub,
+                        Score = Score,
+                        Order = #Found
+                    })
+                end
+
+                local function Score(Text, Base)
+                    Text = string.lower(Text)
+
+                    if Query == "" then return Base end
+                    if Text == Query then return Base + 3 end
+                    if string.sub(Text, 1, #Query) == Query then return Base + 2 end
+                    if string.find(Text, Query, 1, true) then return Base + 1 end
+
+                    return nil
+                end
+
+                -- pages first
+                for _, Tab in Window.Tabs do
+                    for _, Sub in Tab.Subs do
+                        local Match = Score(Sub.Name, 20) or Score(Tab.Name, 10)
+
+                        if Match then
+                            Add(Sub.Name, "Page  ›  " .. Tab.Name, Sub, Match)
+                        end
+                    end
+                end
+
+                -- then every control that was created with a name
+                if Query ~= "" then
+                    for _, Data in Library.Searchables do
+                        if Data.Window ~= Window or not Data.Section then continue end
+
+                        local Sub = Data.Section.SubTab
+                        if not Sub or not Sub.Tab then continue end
+
+                        local Match = Score(Data.Name, 5) or Score(Data.Section.Name, 0)
+
+                        if Match then
+                            Add(
+                                Data.Name,
+                                Sub.Tab.Name .. "  ›  " .. Sub.Name .. "  ›  " .. Data.Section.Name,
+                                Sub,
+                                Match
+                            )
+                        end
+                    end
+                end
+
+                table.sort(Found, function(A, B)
+                    if A.Score ~= B.Score then return A.Score > B.Score end
+                    return A.Order < B.Order
+                end)
+
+                local Out = { }
+
+                for Index = 1, math.min(#Found, MaxRows) do
+                    Out[Index] = Found[Index]
+                end
+
+                return Out
+            end
+
+            local function Refresh()
+                Palette.Results = Collect(Input.Instance.Text)
+                Palette.Index = math.clamp(Palette.Index, 1, math.max(#Palette.Results, 1))
+
+                for Index, Row in Rows do
+                    local Entry = Palette.Results[Index]
+
+                    Row.Frame.Instance.Visible = Entry ~= nil
+
+                    if Entry then
+                        Row.Name.Instance.Text = Entry.Name
+                        Row.Path.Instance.Text = Entry.Path
+                    end
+                end
+
+                local Count = #Palette.Results
+
+                EmptyText.Instance.Visible = Count == 0 and Input.Instance.Text ~= ""
+
+                local Height = HeadH
+
+                if Count > 0 then
+                    Height += Count * RowH + 8
+                elseif Input.Instance.Text ~= "" then
+                    Height += 44
+                end
+
+                Library:Tween({ Size = UDim2.fromOffset(PalW, Height) }, TweenInfo.new(0.15, Enum.EasingStyle.Quart), Panel.Instance)
+                Paint()
+            end
+
+            function Palette:Open()
+                if Palette.IsOpen then return end
+                if Window.BodyHidden or not Window.IsOpen then return end
+
+                Library:CloseAllPopups()
+
+                Palette.IsOpen = true
+                Palette.Index = 1
+                Input.Instance.Text = ""
+
+                local CenterX = Items.Main.Instance.Position.X.Offset + W / 2
+
+                Panel.Instance.Position = UDim2.fromOffset(CenterX, 58)
+                Panel.Instance.Visible = true
+
+                Refresh()
+
+                local Info = TweenInfo.new(Library.ReduceMotion and 0.01 or 0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+
+                Library:Tween({ GroupTransparency = 0, Position = UDim2.fromOffset(CenterX, 70) }, Info, Panel.Instance)
+
+                task.defer(function()
+                    if Palette.IsOpen then Input.Instance:CaptureFocus() end
+                end)
+            end
+
+            function Palette:Close(Instant)
+                if not Palette.IsOpen then return end
+
+                Palette.IsOpen = false
+
+                pcall(function() Input.Instance:ReleaseFocus() end)
+
+                local Info = TweenInfo.new(Instant and 0 or (Library.ReduceMotion and 0.01 or 0.16), Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+                local Pos = Panel.Instance.Position
+
+                Library:Tween({ GroupTransparency = 1, Position = UDim2.fromOffset(Pos.X.Offset, 62) }, Info, Panel.Instance)
+
+                task.delay(Instant and 0 or 0.2, function()
+                    if not Palette.IsOpen then
+                        Panel.Instance.Visible = false
+                    end
+                end)
+            end
+
+            function Palette:Toggle()
+                if Palette.IsOpen then Palette:Close() else Palette:Open() end
+            end
+
+            Window.Palette = Palette
+
+            Library:Connect(Input.Instance:GetPropertyChangedSignal("Text"), function()
+                if not Palette.IsOpen then return end
+
+                Palette.Index = 1
+                Refresh()
+            end)
+
+            Library:Connect(Input.Instance.FocusLost, function(Enter)
+                if Enter and Palette.IsOpen then
+                    GoTo(Palette.Results[Palette.Index])
+                end
+            end)
+
+            Library:Connect(UserInputService.InputBegan, function(Input_, Processed)
+                if Library.Binding then return end
+
+                local Key = Input_.KeyCode
+
+                if Palette.IsOpen then
+                    if Key == Enum.KeyCode.Escape then
+                        Palette:Close()
+                    elseif Key == Enum.KeyCode.Down then
+                        Palette.Index = Palette.Index % math.max(#Palette.Results, 1) + 1
+                        Paint()
+                    elseif Key == Enum.KeyCode.Up then
+                        Palette.Index = (Palette.Index - 2) % math.max(#Palette.Results, 1) + 1
+                        Paint()
+                    end
+                end
+
+                if Key == Enum.KeyCode.K then
+                    local Ctrl = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+                        or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+                        or UserInputService:IsKeyDown(Enum.KeyCode.LeftMeta)
+                        or UserInputService:IsKeyDown(Enum.KeyCode.RightMeta)
+
+                    if Ctrl and (not Processed or Palette.IsOpen) then
+                        Palette:Toggle()
+                    end
+                end
+
+                -- a click outside the palette closes it
+                local IsClick = Input_.UserInputType == Enum.UserInputType.MouseButton1
+                local IsTouch = Input_.UserInputType == Enum.UserInputType.Touch
+
+                if (IsClick or IsTouch) and Palette.IsOpen then
+                    if not Panel:IsMouseOverFrame(Input_.Position)
+                    and not (Items.PaletteHit and Items.PaletteHit:IsMouseOverFrame(Input_.Position)) then
+                        Palette:Close()
+                    end
+                end
+            end)
+
+            if Items.PaletteHit then
+                Items.PaletteHit:Connect("MouseButton1Down", function()
+                    Palette:Toggle()
+                end)
+            end
+        end
 
         local function RunSearch(Query)
             Query = string.lower(Query)
@@ -6988,7 +7548,7 @@ local Library = { } do
             Items.Page.Instance.Visible = true
         end
 
-        Items.Hit:Connect("MouseButton1Down", function()
+        function SubTab:Select()
             if Tab.Current == SubTab then return end
 
             Library:CloseAllPopups()
@@ -7003,6 +7563,10 @@ local Library = { } do
             SubTab:Show()
 
             Window:LayoutSubBar()
+        end
+
+        Items.Hit:Connect("MouseButton1Down", function()
+            SubTab:Select()
         end)
 
         table.insert(Tab.Subs, SubTab)
@@ -8392,6 +8956,27 @@ local Library = { } do
 
         function Button:Press()
             PlaySweep(Items.Sweep.Instance)
+
+            -- small press feedback: the button dips and springs back
+            if not Library.ReduceMotion then
+                local Gui = Items.Frame.Instance
+                local FullW = Section.Width - 30
+
+                Library:Tween({
+                    Size = UDim2.fromOffset(FullW - 6, 28),
+                    Position = UDim2.fromOffset(18, 4)
+                }, TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), Gui)
+
+                task.delay(0.07, function()
+                    if not Gui.Parent then return end
+
+                    Library:Tween({
+                        Size = UDim2.fromOffset(FullW, 30),
+                        Position = UDim2.fromOffset(15, 3)
+                    }, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), Gui)
+                end)
+            end
+
             Library:SafeCall(Button.Callback)
         end
 
@@ -10428,6 +11013,10 @@ local Library = { } do
                 Library.ThemeDirty = true
             end
 
+            if AutoData.__reducemotion == true then
+                Library:SetReduceMotion(true)
+            end
+
             if tonumber(AutoData.__scale) then
                 pcall(function()
                     Library:SetUIScale(math.clamp(tonumber(AutoData.__scale), 0.5, 1.5))
@@ -10513,6 +11102,7 @@ local Library = { } do
             Data.__accent = Library.Theme.Accent:ToHex()
             Data.__theme = ThemeColors
             Data.__scale = Library.UserScale
+            Data.__reducemotion = Library.ReduceMotion
             Data.__menukey = Library.MenuKeybind and Library.MenuKeybind.Name or nil
             Data.__version = Library.Version
 
@@ -10648,6 +11238,7 @@ local Library = { } do
                 end
 
                 Library.MenuKeybind = DefaultMenuKey
+                Library:SetReduceMotion(false)
                 Library:SetUIScale(1)
             end)
 
