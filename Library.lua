@@ -446,7 +446,7 @@ local Library = { } do
     Library.DefaultIcon = "https://files.catbox.moe/z4qzy8.png"
     Library.FallbackIcon = "131901582122198"
     Library.WindowWidth = 716
-    Library.WindowHeight = 540
+    Library.WindowHeight = 470
 
     Library.Theme = {
         Background = Color3.fromRGB(20, 22, 26),
@@ -456,8 +456,8 @@ local Library = { } do
         Hover = Color3.fromRGB(38, 43, 49),
         Line = Color3.fromRGB(27, 31, 35),
         Text = Color3.fromRGB(255, 255, 255),
-        DimText = Color3.fromRGB(120, 120, 120),
-        DimIcon = Color3.fromRGB(120, 120, 120),
+        DimText = Color3.fromRGB(146, 146, 150),
+        DimIcon = Color3.fromRGB(146, 146, 150),
         Accent = Color3.fromRGB(179, 165, 255)
     }
 
@@ -492,8 +492,8 @@ local Library = { } do
             Hover = Color3.fromRGB(39, 48, 70),
             Line = Color3.fromRGB(25, 31, 46),
             Text = Color3.fromRGB(233, 239, 250),
-            DimText = Color3.fromRGB(110, 120, 142),
-            DimIcon = Color3.fromRGB(110, 120, 142),
+            DimText = Color3.fromRGB(132, 142, 164),
+            DimIcon = Color3.fromRGB(132, 142, 164),
             Accent = Color3.fromRGB(96, 150, 255)
         }),
         MakePreset("Emerald", {
@@ -504,8 +504,8 @@ local Library = { } do
             Hover = Color3.fromRGB(36, 56, 47),
             Line = Color3.fromRGB(23, 37, 31),
             Text = Color3.fromRGB(232, 244, 238),
-            DimText = Color3.fromRGB(106, 128, 118),
-            DimIcon = Color3.fromRGB(106, 128, 118),
+            DimText = Color3.fromRGB(128, 150, 140),
+            DimIcon = Color3.fromRGB(128, 150, 140),
             Accent = Color3.fromRGB(76, 214, 148)
         }),
         MakePreset("Ocean", {
@@ -516,8 +516,8 @@ local Library = { } do
             Hover = Color3.fromRGB(36, 53, 63),
             Line = Color3.fromRGB(23, 35, 42),
             Text = Color3.fromRGB(230, 240, 244),
-            DimText = Color3.fromRGB(104, 122, 132),
-            DimIcon = Color3.fromRGB(104, 122, 132),
+            DimText = Color3.fromRGB(126, 144, 154),
+            DimIcon = Color3.fromRGB(126, 144, 154),
             Accent = Color3.fromRGB(72, 200, 214)
         }),
         MakePreset("Rose", {
@@ -528,8 +528,8 @@ local Library = { } do
             Hover = Color3.fromRGB(58, 39, 48),
             Line = Color3.fromRGB(39, 26, 32),
             Text = Color3.fromRGB(245, 234, 238),
-            DimText = Color3.fromRGB(132, 110, 118),
-            DimIcon = Color3.fromRGB(132, 110, 118),
+            DimText = Color3.fromRGB(154, 132, 140),
+            DimIcon = Color3.fromRGB(154, 132, 140),
             Accent = Color3.fromRGB(240, 118, 150)
         })
     }
@@ -1891,6 +1891,111 @@ local Library = { } do
         }
     end
 
+    -- Tags and risk notices ---------------------------------------------------------------------------------------------
+    -- A tag is a small colored badge: Dropdown { Tags = { Banana = "New", Cherry = { Text = "Risky", Level = "warning" } } },
+    -- Toggle { Tag = "Beta" } or Toggle { Risk = "danger" }. A tag with Level = "warning" or "danger" (or a Notice text) also
+    -- shows a notice inside the window the moment the user switches that feature on / picks that option.
+    Library.TagStyles = {
+        new = { Text = "New", Color = Color3.fromRGB(72, 214, 168) },
+        beta = { Text = "Beta", Color = Color3.fromRGB(96, 170, 255) },
+        hot = { Text = "Hot", Color = Color3.fromRGB(245, 130, 120) },
+        safe = { Text = "Safe", Color = Color3.fromRGB(72, 214, 168) },
+        risky = { Text = "Risky", Color = Color3.fromRGB(255, 170, 60), Level = "warning" },
+        ["ban risk"] = { Text = "Ban risk", Color = Color3.fromRGB(235, 87, 87), Level = "danger" },
+        danger = { Text = "Danger", Color = Color3.fromRGB(235, 87, 87), Level = "danger" }
+    }
+
+    Library.NoticeLevels = {
+        info = { Color = Color3.fromRGB(96, 170, 255), Icon = "info", Title = "Heads up" },
+        success = { Color = Color3.fromRGB(72, 214, 168), Icon = "circle-check", Title = "Done" },
+        warning = { Color = Color3.fromRGB(255, 170, 60), Icon = "triangle-alert", Title = "Risky feature" },
+        danger = { Color = Color3.fromRGB(235, 87, 87), Icon = "shield-alert", Title = "High ban risk" }
+    }
+
+    local RiskTexts = {
+        warning = "This feature can get your account flagged. Use it carefully.",
+        danger = "High chance of a ban. If you use it, use an alt account, never your main."
+    }
+
+    -- a tag can be "New", { Text = "Risky", Color = Color3.new(...), Level = "warning", Notice = "..." } or nil
+    local function ResolveTag(Spec)
+        if Spec == nil or Spec == false then return nil end
+
+        local Tag = type(Spec) == "table" and Spec or { Text = tostring(Spec) }
+        local Name = tostring(Tag.Text or Tag.Name or "")
+        local Style = Library.TagStyles[string.lower(Name)]
+
+        if Name == "" then return nil end
+
+        return {
+            Text = Style and Style.Text or Name,
+            Color = Tag.Color or (Style and Style.Color) or Library.Theme.Accent,
+            Level = Tag.Level or (Style and Style.Level),
+            Notice = Tag.Notice,
+            NoticeTitle = Tag.NoticeTitle
+        }
+    end
+
+    local function MakeTag(Parent, Tag, Z, Pos, Anchor)
+        local Shown = string.upper(Tag.Text)
+        local Width = math.ceil(MeasureText(Shown, 11, 200, UiFontBold).X) + 12
+
+        local Pill = MakeFrame({
+            Parent = Parent,
+            Anchor = Anchor,
+            Pos = Pos,
+            Size = UDim2.fromOffset(Width, 16),
+            Raw = Tag.Color,
+            Alpha = 0.84,
+            Round = 8,
+            Z = Z
+        })
+
+        local Label = MakeText({
+            Parent = Pill.Instance,
+            Text = Shown,
+            TextSize = 11,
+            Bold = true,
+            Size = UDim2.new(1, 0, 1, 0),
+            Align = Enum.TextXAlignment.Center,
+            Z = Z + 1
+        })
+
+        Label.Instance.TextColor3 = Tag.Color
+        Label:ChangeItemTheme({ })
+
+        return Pill, Width
+    end
+
+    -- shows the warning inside the window of this section (or a normal notification when the menu is closed)
+    local function ShowRisk(Section, Name, Level, Text, Title)
+        if Library.Silent or Library.AutoLoading then return end
+
+        Level = Library.NoticeLevels[Level] and Level or "warning"
+
+        local Style = Library.NoticeLevels[Level]
+        local Window = Section.SubTab and Section.SubTab.Window
+
+        local Payload = {
+            Level = Level,
+            Title = Title or (Name .. (Level == "danger" and " - high ban risk" or " - risky")),
+            Text = Text or RiskTexts[Level] or RiskTexts.warning,
+            Key = "risk:" .. tostring(Name)
+        }
+
+        if Window and Window.Notice and Window.IsOpen and not Window.BodyHidden then
+            Window:Notice(Payload)
+        else
+            Library:Notification({
+                Name = Payload.Title,
+                Description = Payload.Text,
+                Icon = Style.Icon,
+                Color = Style.Color,
+                Duration = 7
+            })
+        end
+    end
+
     local function MakeOptionPopup(GetAnchor, Level, WidthOverride)
         Level = Level or 40
 
@@ -1998,7 +2103,9 @@ local Library = { } do
             ApplySearch(Items.Search.Instance.Text)
         end)
 
-        function Popup:AddRow(Text)
+        function Popup:AddRow(Text, TagSpec)
+            local Tag = ResolveTag(TagSpec)
+
             local Built = MakeAccentRow({
                 Parent = Items.Scroll.Instance,
                 Size = UDim2.new(1, -4, 0, RowHeight - 4),
@@ -2015,8 +2122,15 @@ local Library = { } do
             local Data = {
                 Name = Text,
                 Selected = false,
-                Row = Built.Row
+                Row = Built.Row,
+                Tag = Tag
             }
+
+            if Tag then
+                local _, TagW = MakeTag(Built.Row.Instance, Tag, Level + 2, UDim2.new(1, -8, 0.5, 0), Vector2.new(1, 0.5))
+
+                Built.Label.Instance.Size = UDim2.new(1, -(TagW + 28), 1, 0)
+            end
 
             function Data:Set(Active, Instant)
                 Data.Selected = Active
@@ -4210,6 +4324,15 @@ local Library = { } do
         task.delay(Duration, Dismiss)
     end
 
+    -- Codexa:Notice({ ... }) shows an in-window notice in the first window (see Window:Notice)
+    Library.Notice = function(Self, Params)
+        local First = Library.Windows[1]
+
+        if First and First.Notice then
+            return First:Notice(Params)
+        end
+    end
+
     Library.MobileHolder = nil
     Library.MobileObjects = { }
     Library.MobileToggleCount = 0
@@ -4830,7 +4953,7 @@ local Library = { } do
             local ProfW = 300
             local ProfGap = 12
             local ProfPad = 12
-            local CardH = 200
+            local CardH = math.clamp(H - 300, 160, 200)
             local Inner = ProfW - ProfPad * 2
             local CW = Inner - 8
             local ShiftApplied = 0
@@ -4982,7 +5105,7 @@ local Library = { } do
             local World = Instance.new("WorldModel")
             World.Parent = Viewport.Instance
 
-            MakeText({
+            local Hint = MakeText({
                 Parent = ViewCard.Instance,
                 Text = "Drag to rotate",
                 TextSize = 12,
@@ -5054,10 +5177,13 @@ local Library = { } do
                 Viewer.Offset = Box.Position - Clone:GetPivot().Position
 
                 -- the character's face points at -Z, so the camera stands on that side
-                local Dist = (Size.Y * 0.5) / math.tan(math.rad(ViewCamera.FieldOfView / 2)) * 1.12
+                local Dist = (Size.Y * 0.5) / math.tan(math.rad(ViewCamera.FieldOfView / 2)) * 1.25
                 + math.max(Size.X, Size.Z) * 0.5
 
-                ViewCamera.CFrame = CFrame.lookAt(Vector3.new(0, Size.Y * 0.03, -Dist), Vector3.new(0, 0, 0))
+                -- the camera looks a little below the middle, so the character sits higher and the hint stays clear of the feet
+                local Drop = Size.Y * 0.09
+
+                ViewCamera.CFrame = CFrame.lookAt(Vector3.new(0, -Drop, -Dist), Vector3.new(0, -Drop, 0))
 
                 Clone.Parent = World
                 Model = Clone
@@ -5152,6 +5278,10 @@ local Library = { } do
 
                 Viewer.Dragging = true
                 Viewer.LastX = Input.Position.X
+
+                if Hint.Instance.Visible then
+                    Hint.Instance.Visible = false
+                end
             end)
 
             Library:Connect(UserInputService.InputChanged, function(Input)
@@ -5223,45 +5353,11 @@ local Library = { } do
                 Text = "@" .. LocalPlayer.Name,
                 TextSize = 13,
                 Pos = UDim2.fromOffset(ProfPad + 2, ProfPad + CardH + 33),
-                Size = UDim2.fromOffset(Inner - 124, 16),
+                Size = UDim2.fromOffset(Inner - 4, 16),
                 Color = "DimText",
                 Truncate = true,
                 Z = 42
             })
-
-            local StatText = MakeText({
-                Parent = ProfileWin.Instance,
-                Text = "",
-                TextSize = 12,
-                Anchor = Vector2.new(1, 0),
-                Pos = UDim2.fromOffset(ProfW - ProfPad - 2, ProfPad + CardH + 34),
-                Size = UDim2.fromOffset(120, 14),
-                Color = "DimText",
-                Align = Enum.TextXAlignment.Right,
-                Z = 42
-            })
-
-            local FrameCount = 0
-
-            Library:Connect(RunService.RenderStepped, function()
-                FrameCount += 1
-            end)
-
-            Library:Thread(function()
-                while task.wait(1) do
-                    if Library.Unloaded then return end
-
-                    if ProfileWin.Instance.Visible then
-                        local Ok, Ping = pcall(function()
-                            return StatsService.Network.ServerStatsItem["Data Ping"]:GetValue()
-                        end)
-
-                        StatText.Instance.Text = FrameCount .. " fps" .. (Ok and (" / " .. math.floor(Ping + 0.5) .. " ms") or "")
-                    end
-
-                    FrameCount = 0
-                end
-            end)
 
             MakeFrame({
                 Parent = ProfileWin.Instance,
@@ -6363,6 +6459,7 @@ local Library = { } do
 
             if Profile.IsOpen then Profile:SetOpen(false, true) end
             if Window.Palette and Window.Palette.IsOpen then Window.Palette:Close(true) end
+            if Window.ClearNotices then Window:ClearNotices() end
             Library:CloseAllPopups()
 
             local Sub = Window.Current and Window.Current.Current
@@ -6434,6 +6531,242 @@ local Library = { } do
                 Window:SetOpen(not Window.IsOpen)
             end
         end)
+
+        -- In-window notices ---------------------------------------------------------------------------------------------
+        -- Window:Notice({ Level = "info" | "success" | "warning" | "danger", Title = "...", Text = "...", Duration = 6, Key = "x" })
+        -- A banner that slides in at the top of the window (not a screen notification). The same Key refreshes the banner that
+        -- is already there instead of stacking a second one; at most three banners are visible at once.
+        do
+            local NoticeW = math.min(W - 40, 430)
+            local TopY = 62
+            local Active = { }
+
+            local function Relayout()
+                local Y = TopY
+
+                for _, Notice in Active do
+                    Library:Tween(
+                        { Position = UDim2.fromOffset(W / 2, Y) },
+                        TweenInfo.new(Library.ReduceMotion and 0.01 or 0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                        Notice.Gui.Instance
+                    )
+
+                    Y += Notice.Height + 8
+                end
+            end
+
+            function Window:Notice(Params)
+                if Library.Silent then return end
+
+                Params = Params or { }
+
+                local LevelName = Library.NoticeLevels[Params.Level or "warning"] and (Params.Level or "warning") or "warning"
+                local Style = Library.NoticeLevels[LevelName]
+                local Title = Params.Title or Params.Name or Style.Title
+                local Text = Params.Text or Params.Description or Params.Content or ""
+                local Duration = Params.Duration or (LevelName == "danger" and 8 or 6)
+                local Key = Params.Key
+
+                if Key then
+                    for _, Existing in Active do
+                        if Existing.Key == Key then
+                            Existing.Restart(Duration)
+                            return Existing
+                        end
+                    end
+                end
+
+                while #Active >= 3 do
+                    Active[1].Close(true)
+                end
+
+                local Bounds = Text ~= "" and MeasureText(Text, 14, NoticeW - 84, UiFont) or Vector2.zero
+                local Height = 14 + 20 + (Text ~= "" and Bounds.Y + 4 or 0) + 18
+
+                local Notice = {
+                    Key = Key,
+                    Height = Height,
+                    Token = 0,
+                    Closed = false
+                }
+
+                local Gui = Library:Create("CanvasGroup", {
+                    Parent = Items.Main.Instance,
+                    Name = "\0",
+                    AnchorPoint = Vector2.new(0.5, 0),
+                    Position = UDim2.fromOffset(W / 2, TopY - 12),
+                    Size = UDim2.fromOffset(NoticeW, Height),
+                    BackgroundColor3 = Library.Theme.Element,
+                    BorderSizePixel = 0,
+                    GroupTransparency = 1,
+                    Active = true,
+                    ZIndex = 50
+                }):AddToTheme({ BackgroundColor3 = "Element" })
+
+                Notice.Gui = Gui
+
+                Corner(Gui.Instance, 10)
+
+                Library:Create("UIStroke", {
+                    Parent = Gui.Instance,
+                    Color = Style.Color,
+                    Thickness = 1,
+                    Transparency = 0.55
+                })
+
+                MakeFrame({
+                    Parent = Gui.Instance,
+                    Pos = UDim2.fromOffset(0, 0),
+                    Size = UDim2.fromOffset(4, Height),
+                    Raw = Style.Color,
+                    Z = 51
+                })
+
+                MakeImage({
+                    Parent = Gui.Instance,
+                    Icon = Params.Icon or Style.Icon,
+                    Pos = UDim2.fromOffset(18, 13),
+                    Size = UDim2.fromOffset(20, 20),
+                    Raw = Style.Color,
+                    Z = 52
+                })
+
+                MakeText({
+                    Parent = Gui.Instance,
+                    Text = Title,
+                    TextSize = 15,
+                    Bold = true,
+                    Pos = UDim2.fromOffset(48, 13),
+                    Size = UDim2.fromOffset(NoticeW - 48 - 40, 20),
+                    Color = "Text",
+                    Truncate = true,
+                    Z = 52
+                })
+
+                if Text ~= "" then
+                    local Body = MakeText({
+                        Parent = Gui.Instance,
+                        Text = Text,
+                        TextSize = 14,
+                        Pos = UDim2.fromOffset(48, 35),
+                        Size = UDim2.fromOffset(NoticeW - 84, Bounds.Y),
+                        Color = "DimText",
+                        Wrap = true,
+                        Z = 52
+                    })
+
+                    Body.Instance.TextYAlignment = Enum.TextYAlignment.Top
+                end
+
+                local CloseIcon = MakeImage({
+                    Parent = Gui.Instance,
+                    Icon = "x",
+                    Anchor = Vector2.new(1, 0),
+                    Pos = UDim2.new(1, -14, 0, 15),
+                    Size = UDim2.fromOffset(14, 14),
+                    Color = "DimText",
+                    Z = 53
+                })
+
+                local CloseHit = MakeButton({
+                    Parent = Gui.Instance,
+                    Anchor = Vector2.new(1, 0),
+                    Pos = UDim2.new(1, -8, 0, 9),
+                    Size = UDim2.fromOffset(26, 26),
+                    Z = 54
+                })
+
+                CloseHit:OnHover(function()
+                    CloseIcon:Tween({ ImageColor3 = Library.Theme.Text })
+                end, function()
+                    CloseIcon:Tween({ ImageColor3 = Library.Theme.DimText })
+                end)
+
+                local Bar = MakeFrame({
+                    Parent = Gui.Instance,
+                    Anchor = Vector2.new(0, 1),
+                    Pos = UDim2.new(0, 4, 1, 0),
+                    Size = UDim2.new(1, -4, 0, 3),
+                    Raw = Style.Color,
+                    Alpha = 0.35,
+                    Z = 52
+                })
+
+                local function Quick(Seconds)
+                    return TweenInfo.new(Library.ReduceMotion and 0.01 or Seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+                end
+
+                function Notice.Restart(Seconds)
+                    Notice.Token += 1
+
+                    local Token = Notice.Token
+
+                    Bar.Instance.Size = UDim2.new(1, -4, 0, 3)
+                    Library:Tween({ Size = UDim2.new(0, 0, 0, 3) }, TweenInfo.new(Seconds, Enum.EasingStyle.Linear), Bar.Instance)
+
+                    task.delay(Seconds, function()
+                        if Notice.Token == Token then
+                            Notice.Close()
+                        end
+                    end)
+                end
+
+                function Notice.Close(Instant)
+                    if Notice.Closed then return end
+                    Notice.Closed = true
+                    Notice.Token += 1
+
+                    local Index = table.find(Active, Notice)
+                    if Index then table.remove(Active, Index) end
+
+                    local Pos = Gui.Instance.Position
+
+                    Library:Tween(
+                        { GroupTransparency = 1, Position = UDim2.fromOffset(Pos.X.Offset, Pos.Y.Offset - 8) },
+                        Quick(Instant and 0.01 or 0.18),
+                        Gui.Instance
+                    )
+
+                    task.delay(Instant and 0.05 or 0.22, function()
+                        Gui.Instance:Destroy()
+                    end)
+
+                    Relayout()
+                end
+
+                CloseHit:Connect("MouseButton1Down", function()
+                    Notice.Close()
+                end)
+
+                table.insert(Active, Notice)
+
+                -- slide in from slightly above its resting place
+                local Y = TopY
+
+                for _, Other in Active do
+                    if Other == Notice then break end
+                    Y += Other.Height + 8
+                end
+
+                Gui.Instance.Position = UDim2.fromOffset(W / 2, Y - 12)
+
+                Library:Tween(
+                    { GroupTransparency = 0, Position = UDim2.fromOffset(W / 2, Y) },
+                    Quick(0.28),
+                    Gui.Instance
+                )
+
+                Notice.Restart(Duration)
+
+                return Notice
+            end
+
+            function Window:ClearNotices()
+                while #Active > 0 do
+                    Active[1].Close(true)
+                end
+            end
+        end
 
         -- Command palette (Ctrl+K, or the small command icon in the search box) --------------------------------------------
         -- A search box that jumps to any tab, sub tab or control of this window. Up / Down move, Enter opens, Esc closes.
@@ -7615,7 +7948,7 @@ local Library = { } do
         })
 
         local HeaderTextW = math.ceil(MeasureText(Section.Name, 15, 240, UiFont).X)
-        local HeaderW = HeaderTextW + 26
+        local HeaderW = HeaderTextW + 35
 
         Items.Header = MakeFrame({
             Parent = Items.Holder.Instance,
@@ -7639,9 +7972,19 @@ local Library = { } do
             Text = Section.Name,
             TextSize = 15,
             Anchor = Vector2.new(0, 0.5),
-            Pos = UDim2.new(0, 13, 0.5, 1),
+            Pos = UDim2.new(0, 22, 0.5, 1),
             Size = UDim2.fromOffset(HeaderTextW + 6, 20),
             Color = "Text",
+            Z = 4
+        })
+
+        Items.HeaderBar = MakeFrame({
+            Parent = Items.Header.Instance,
+            Anchor = Vector2.new(0, 0.5),
+            Pos = UDim2.new(0, 12, 0.5, 1),
+            Size = UDim2.fromOffset(3, 13),
+            Color = "Accent",
+            Round = 20,
             Z = 4
         })
 
@@ -7650,7 +7993,7 @@ local Library = { } do
             if Bounds <= 0 then return end
 
             HeaderTextW = Bounds
-            HeaderW = Bounds + 26
+            HeaderW = Bounds + 35
 
             Items.Label.Instance.Size = UDim2.fromOffset(Bounds + 6, 20)
             Items.Header.Instance.Size = UDim2.fromOffset(HeaderW, 25)
@@ -7753,6 +8096,20 @@ local Library = { } do
             Items = { }
         }
 
+        -- Tag = "Beta", Risk = "warning" | "danger", Notice = "text shown inside the window when it is switched on"
+        local RiskLevel = Params.Risk == true and "warning"
+            or (type(Params.Risk) == "string" and string.lower(Params.Risk) or nil)
+
+        local TagSpec = ResolveTag(Params.Tag)
+
+        if RiskLevel and not TagSpec then
+            TagSpec = ResolveTag({ Text = RiskLevel == "danger" and "Ban risk" or "Risky", Level = RiskLevel })
+        end
+
+        local NoticeLevel = RiskLevel or (TagSpec and TagSpec.Level)
+        local NoticeText = Params.Notice or (TagSpec and TagSpec.Notice)
+        local WantsNotice = NoticeText ~= nil or NoticeLevel == "warning" or NoticeLevel == "danger"
+
         local Row = Section:AddRow(32, Toggle.Name)
         local Items = { Row = Row }
 
@@ -7778,6 +8135,21 @@ local Library = { } do
             Clip = true,
             Z = 5
         })
+
+        Library:Create("UIStroke", {
+            Parent = Items.Box.Instance,
+            Color = Library.Theme.DimText,
+            Thickness = 1,
+            Transparency = 0.62
+        }):AddToTheme({ Color = "DimText" })
+
+        if TagSpec then
+            local TextW = math.ceil(MeasureText(Toggle.Name, 15, 500, UiFont).X) + 4
+            local LabelW = math.min(TextW, math.max(Section.Width - 150, 40))
+
+            Items.Label.Instance.Size = UDim2.fromOffset(LabelW, 20)
+            MakeTag(Row.Instance, TagSpec, 5, UDim2.new(0, 15 + LabelW + 8, 0.5, 0), Vector2.new(0, 0.5))
+        end
 
         Items.Circle = MakeFrame({
             Parent = Items.Box.Instance,
@@ -7833,7 +8205,14 @@ local Library = { } do
             Toggle.GrowTween = nil
             Toggle.SnapTween = nil
 
-            local BoxColor = State and "Light" or "Element"
+            local function BoxFill()
+                if State then
+                    return Library.Theme.Light:Lerp(Library.Theme.Accent, 0.3)
+                end
+
+                return Library.Theme.Element
+            end
+
             local CircleKey = State and "Accent" or "DimText"
             local CircleColor = Library.Theme[CircleKey]
             local LabelColor = State and "Text" or "DimText"
@@ -7843,12 +8222,12 @@ local Library = { } do
             local EndAnchor = State and Vector2.new(1, 0.5) or Vector2.new(0, 0.5)
             local EndPos = State and RightPos or LeftPos
 
-            Items.Box:ChangeItemTheme({ BackgroundColor3 = BoxColor })
+            Items.Box:ChangeItemTheme({ BackgroundColor3 = BoxFill })
             Items.Label:ChangeItemTheme({ TextColor3 = LabelColor })
             Items.Circle:ChangeItemTheme({ BackgroundColor3 = CircleKey })
 
             if Instant then
-                Items.Box.Instance.BackgroundColor3 = Library.Theme[BoxColor]
+                Items.Box.Instance.BackgroundColor3 = BoxFill()
                 Items.Label.Instance.TextColor3 = Library.Theme[LabelColor]
                 Items.Circle.Instance.BackgroundColor3 = CircleColor
                 Items.Circle.Instance.Size = Small
@@ -7861,7 +8240,7 @@ local Library = { } do
             local Snap = TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
             local Fade = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 
-            Library:Tween({ BackgroundColor3 = Library.Theme[BoxColor] }, Fade, Items.Box.Instance)
+            Library:Tween({ BackgroundColor3 = BoxFill() }, Fade, Items.Box.Instance)
             Library:Tween({ TextColor3 = Library.Theme[LabelColor] }, Fade, Items.Label.Instance)
             Library:Tween({ BackgroundColor3 = CircleColor }, Fade, Items.Circle.Instance)
 
@@ -7888,7 +8267,13 @@ local Library = { } do
         end
 
         function Toggle:Set(Bool)
+            local Was = Toggle.Value
+
             Toggle.Value = Bool and true or false
+
+            if Toggle.Value and not Was and WantsNotice then
+                ShowRisk(Section, Toggle.Name, NoticeLevel or "warning", NoticeText, Params.NoticeTitle)
+            end
 
             if Toggle.Flag then
                 Library.Flags[Toggle.Flag] = Toggle.Value
@@ -8452,7 +8837,7 @@ local Library = { } do
             Anchor = Vector2.new(0, 0.5),
             Pos = UDim2.new(0, 15, 0, 32),
             Size = UDim2.fromOffset(TrackW, 10),
-            Color = "Element",
+            Color = "Light",
             Round = 20,
             Z = 5
         })
@@ -8757,6 +9142,7 @@ local Library = { } do
             Multi = Params.Multi or false,
             Flag = Params.Flag,
             Callback = Params.Callback or function() end,
+            Tags = Params.Tags or { },
             Value = nil,
             Items = { }
         }
@@ -8805,6 +9191,31 @@ local Library = { } do
 
         Dropdown.Popup = Popup
 
+        -- the tag of the chosen option is shown inside the box too, next to the arrow
+        local BoxTag
+
+        local function PaintBoxTag()
+            if BoxTag then
+                BoxTag.Instance:Destroy()
+                BoxTag = nil
+            end
+
+            local Tag = nil
+
+            if not Dropdown.Multi and Dropdown.Value ~= nil then
+                Tag = ResolveTag(Dropdown.Tags[tostring(Dropdown.Value)])
+            end
+
+            if Tag then
+                local Pill, TagW = MakeTag(Items.Box.Instance, Tag, 6, UDim2.new(1, -30, 0.5, 0), Vector2.new(1, 0.5))
+
+                BoxTag = Pill
+                Items.Selected.Instance.Size = UDim2.new(1, -(TagW + 44), 1, 0)
+            else
+                Items.Selected.Instance.Size = UDim2.new(1, -34, 1, 0)
+            end
+        end
+
         local function Report()
             if Dropdown.Flag then
                 Library.Flags[Dropdown.Flag] = Dropdown.Value
@@ -8820,16 +9231,21 @@ local Library = { } do
                 or "None"
             end
 
+            PaintBoxTag()
+
             Library:SafeCall(Dropdown.Callback, Dropdown.Value)
         end
 
         Popup.OnPick = function(Data)
+            local Added = true
+
             if Dropdown.Multi then
                 local Index = table.find(Dropdown.Value, Data.Name)
 
                 if Index then
                     table.remove(Dropdown.Value, Index)
                     Data:Set(false)
+                    Added = false
                 else
                     table.insert(Dropdown.Value, Data.Name)
                     Data:Set(true)
@@ -8843,14 +9259,23 @@ local Library = { } do
             end
 
             Report()
+
+            -- a risky option tells the user so, inside the window
+            local Tag = Data.Tag
+
+            if Added and Tag and (Tag.Notice or Tag.Level == "warning" or Tag.Level == "danger") then
+                ShowRisk(Section, Data.Name, Tag.Level, Tag.Notice, Tag.NoticeTitle)
+            end
         end
 
-        function Dropdown:Refresh(List)
+        function Dropdown:Refresh(List, Tags)
+            if Tags then Dropdown.Tags = Tags end
+
             Popup:Clear()
             Dropdown.Options = List
 
             for _, Option in List do
-                Popup:AddRow(tostring(Option))
+                Popup:AddRow(tostring(Option), Dropdown.Tags[tostring(Option)])
             end
         end
 
@@ -8893,7 +9318,7 @@ local Library = { } do
         HoverSwap(Items.Box)
 
         for _, Option in Dropdown.Options do
-            Popup:AddRow(tostring(Option))
+            Popup:AddRow(tostring(Option), Dropdown.Tags[tostring(Option)])
         end
 
         if Dropdown.Default ~= nil then

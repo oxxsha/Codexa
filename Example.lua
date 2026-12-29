@@ -259,6 +259,16 @@ local Toggles = Basics:Section({
     Side = 1
 })
 
+-- Risk = "warning" | "danger" puts a tag next to the name and shows a notice inside the window when it is switched on.
+-- Tag = "Beta" only adds the badge. Notice = "..." sets your own text.
+Toggles:Toggle({
+    Name = "Risky feature (demo)",
+    Default = false,
+    Risk = "danger",
+    Notice = "Features like this are what anti-cheats look for. Use an alt account.",
+    Flag = "demo_risky"
+})
+
 Toggles:Toggle({
     Name = "Simple toggle",
     Default = false,
@@ -476,6 +486,9 @@ local Dropdowns = Inputs:Section({
     Side = 2
 })
 
+-- Tags = { [option] = tag }: a tag is a text ("New", "Beta", "Hot", "Safe", "Risky", "Ban risk") or a table
+-- { Text = "...", Color = Color3, Level = "warning" | "danger", Notice = "text shown in the window when it is picked" }.
+-- "Risky" / "Ban risk" (or any Level warning / danger) also shows a notice inside the window when the user picks it.
 Dropdowns:Dropdown({
     Name = "Single choice",
     Items = {
@@ -483,6 +496,11 @@ Dropdowns:Dropdown({
         "Banana",
         "Cherry",
         "Grape"
+    },
+    Tags = {
+        Banana = "New",
+        Cherry = { Text = "Risky", Notice = "Cherry mode is detected by some games. Try it on an alt account first." },
+        Grape = "Beta"
     },
     Default = "Banana",
     Flag = "demo_drop_single",
