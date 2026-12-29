@@ -9930,6 +9930,433 @@ local Library = { } do
         return setmetatable(Paragraph, Library)
     end
 
+    -- Dashboard pieces ----------------------------------------------------------------------------------------------------
+    -- Section:Hero({ Image, Title, Subtitle, Pills = { { Name = "Place", Value = 123 } }, Round = 14, Placeholder = "gamepad-2" })
+    --     a picture with a title, a line under it and small name / value pills (game card, profile card)
+    --     Hero:SetImage(x) / SetTitle(t) / SetSubtitle(t) / SetPill(name, value)
+    -- Section:Tiles({ Columns = 2, Tiles = { { Name = "Ping", Value = "-", Icon = "wifi" } } })   Tiles:Set(name, value)
+    -- Section:Graph({ Name = "FPS", Unit = " fps", Samples = 36, Height = 64, Min = 1, Max = nil })   Graph:Push(number)
+
+    local function ShowPicture(Object, Source)
+        if type(Source) == "string" and (string.match(Source, "^rbxthumb://") or string.match(Source, "^rbxasset://")) then
+            Object.Image = Source
+            Object.ImageRectOffset = Vector2.new(0, 0)
+            Object.ImageRectSize = Vector2.new(0, 0)
+        else
+            ApplyIcon(Object, Source)
+        end
+    end
+
+    Library.Hero = function(Self, Params)
+        Params = Params or { }
+
+        local Section = Self
+
+        local Hero = {
+            Title = tostring(Params.Title or Params.Name or ""),
+            Subtitle = tostring(Params.Subtitle or ""),
+            Pills = { },
+            Items = { }
+        }
+
+        local Pad = 14
+        local Pic = 72
+        local Round = Params.Round or 14
+        local TextX = Pad + Pic + 12
+        local TextW = math.max(Section.Width - TextX - Pad, 40)
+
+        local Row = Section:AddRow(Pic + 24, Hero.Title)
+
+        local Frame = MakeFrame({
+            Parent = Row.Instance,
+            Pos = UDim2.fromOffset(Pad, 12),
+            Size = UDim2.fromOffset(Pic, Pic),
+            Color = "Element",
+            Round = Round,
+            Clip = true,
+            Z = 5
+        })
+
+        Library:Create("UIStroke", {
+            Parent = Frame.Instance,
+            Color = Library.Theme.Light,
+            Thickness = 1
+        }):AddToTheme({ Color = "Light" })
+
+        local Placeholder = MakeImage({
+            Parent = Frame.Instance,
+            Icon = Params.Placeholder or "image",
+            Anchor = Vector2.new(0.5, 0.5),
+            Pos = UDim2.new(0.5, 0, 0.5, 0),
+            Size = UDim2.fromOffset(26, 26),
+            Z = 6
+        })
+
+        local Picture = Library:Create("ImageLabel", {
+            Parent = Frame.Instance,
+            Name = "\0",
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 1, 0),
+            ScaleType = Enum.ScaleType.Crop,
+            BorderSizePixel = 0,
+            ZIndex = 7
+        })
+
+        Corner(Picture.Instance, Round)
+
+        Hero.Items.Title = MakeText({
+            Parent = Row.Instance,
+            Text = Hero.Title,
+            TextSize = 17,
+            Bold = true,
+            Pos = UDim2.fromOffset(TextX, 14),
+            Size = UDim2.fromOffset(TextW, 22),
+            Color = "Text",
+            Truncate = true,
+            Z = 5
+        })
+
+        Hero.Items.Subtitle = MakeText({
+            Parent = Row.Instance,
+            Text = Hero.Subtitle,
+            TextSize = 13,
+            Pos = UDim2.fromOffset(TextX, 38),
+            Size = UDim2.fromOffset(TextW, 16),
+            Color = "DimText",
+            Truncate = true,
+            Z = 5
+        })
+
+        local PillHolder = MakeFrame({
+            Parent = Row.Instance,
+            Pos = UDim2.fromOffset(TextX, 12 + Pic - 22),
+            Size = UDim2.fromOffset(TextW, 22),
+            Z = 5
+        })
+
+        PillHolder.Instance.ClipsDescendants = true
+
+        local function LayoutPills()
+            local X = 0
+
+            for _, Pill in Hero.Pills do
+                local NameW = math.ceil(MeasureText(Pill.Name, 12, 200, UiFont).X)
+                local ValueW = math.ceil(MeasureText(Pill.Text, 12, 300, UiFont).X)
+                local Width = 10 + NameW + 6 + ValueW + 10
+
+                Pill.Frame.Instance.Position = UDim2.fromOffset(X, 0)
+                Pill.Frame.Instance.Size = UDim2.fromOffset(Width, 22)
+
+                Pill.NameLabel.Instance.Position = UDim2.fromOffset(10, 0)
+                Pill.NameLabel.Instance.Size = UDim2.fromOffset(NameW + 2, 22)
+
+                Pill.ValueLabel.Instance.Position = UDim2.fromOffset(10 + NameW + 6, 0)
+                Pill.ValueLabel.Instance.Size = UDim2.fromOffset(ValueW + 2, 22)
+
+                X += Width + 6
+            end
+        end
+
+        local function AddPill(Name, Value)
+            local Pill = {
+                Name = tostring(Name),
+                Text = tostring(Value)
+            }
+
+            Pill.Frame = MakeFrame({
+                Parent = PillHolder.Instance,
+                Size = UDim2.fromOffset(60, 22),
+                Color = "Element",
+                Round = 6,
+                Z = 6
+            })
+
+            Pill.NameLabel = MakeText({
+                Parent = Pill.Frame.Instance,
+                Text = Pill.Name,
+                TextSize = 12,
+                Size = UDim2.fromOffset(30, 22),
+                Color = "DimText",
+                Z = 7
+            })
+
+            Pill.ValueLabel = MakeText({
+                Parent = Pill.Frame.Instance,
+                Text = Pill.Text,
+                TextSize = 12,
+                Size = UDim2.fromOffset(30, 22),
+                Color = "Text",
+                Z = 7
+            })
+
+            table.insert(Hero.Pills, Pill)
+            LayoutPills()
+        end
+
+        for _, Spec in Params.Pills or { } do
+            AddPill(Spec.Name or Spec[1] or "", Spec.Value or Spec[2] or "")
+        end
+
+        local ImageToken = 0
+
+        function Hero:SetImage(Source)
+            ImageToken += 1
+
+            local Token = ImageToken
+
+            if Source == nil or Source == "" or Source == 0 then
+                Picture.Instance.Image = ""
+                Placeholder.Instance.Visible = true
+                return
+            end
+
+            ShowPicture(Picture.Instance, Source)
+
+            -- the placeholder stays until the picture has really loaded (or forever, if it never does)
+            task.spawn(function()
+                for _ = 1, 50 do
+                    if Token ~= ImageToken or not Picture.Instance.Parent then return end
+
+                    if Picture.Instance.IsLoaded then
+                        Placeholder.Instance.Visible = false
+                        return
+                    end
+
+                    task.wait(0.15)
+                end
+            end)
+        end
+
+        function Hero:SetTitle(Text)
+            Hero.Title = tostring(Text)
+            Hero.Items.Title.Instance.Text = Hero.Title
+        end
+
+        function Hero:SetSubtitle(Text)
+            Hero.Subtitle = tostring(Text)
+            Hero.Items.Subtitle.Instance.Text = Hero.Subtitle
+        end
+
+        function Hero:SetPill(Name, Value)
+            for _, Pill in Hero.Pills do
+                if Pill.Name == tostring(Name) then
+                    Pill.Text = tostring(Value)
+                    Pill.ValueLabel.Instance.Text = Pill.Text
+                    LayoutPills()
+                    return
+                end
+            end
+
+            AddPill(Name, Value)
+        end
+
+        if Params.Image ~= nil then
+            Hero:SetImage(Params.Image)
+        end
+
+        return setmetatable(Hero, Library)
+    end
+
+    Library.Tiles = function(Self, Params)
+        Params = Params or { }
+
+        local Section = Self
+
+        local List = Params.Tiles or { }
+        local Cols = math.max(Params.Columns or 2, 1)
+        local Pad, Gap, TileH = 14, 8, 58
+        local TileW = math.floor((Section.Width - Pad * 2 - Gap * (Cols - 1)) / Cols)
+        local Rows = math.max(math.ceil(#List / Cols), 1)
+
+        local Row = Section:AddRow(Rows * TileH + (Rows - 1) * Gap + 16, "Stats")
+
+        local Tiles = {
+            Values = { },
+            Items = { }
+        }
+
+        for Index, Spec in List do
+            local Col = (Index - 1) % Cols
+            local Line = math.floor((Index - 1) / Cols)
+
+            local Tile = MakeFrame({
+                Parent = Row.Instance,
+                Pos = UDim2.fromOffset(Pad + Col * (TileW + Gap), 8 + Line * (TileH + Gap)),
+                Size = UDim2.fromOffset(TileW, TileH),
+                Color = "Element",
+                Round = 10,
+                Z = 5
+            })
+
+            local LabelX = 12
+
+            if Spec.Icon then
+                MakeImage({
+                    Parent = Tile.Instance,
+                    Icon = Spec.Icon,
+                    Pos = UDim2.fromOffset(12, 10),
+                    Size = UDim2.fromOffset(14, 14),
+                    Color = "DimIcon",
+                    Z = 6
+                })
+
+                LabelX = 32
+            end
+
+            MakeText({
+                Parent = Tile.Instance,
+                Text = tostring(Spec.Name or ""),
+                TextSize = 12,
+                Pos = UDim2.fromOffset(LabelX, 9),
+                Size = UDim2.fromOffset(TileW - LabelX - 8, 16),
+                Color = "DimText",
+                Truncate = true,
+                Z = 6
+            })
+
+            Tiles.Values[tostring(Spec.Name)] = MakeText({
+                Parent = Tile.Instance,
+                Text = tostring(Spec.Value or "-"),
+                TextSize = 18,
+                Bold = true,
+                Pos = UDim2.fromOffset(12, 28),
+                Size = UDim2.fromOffset(TileW - 24, 22),
+                Color = "Text",
+                Truncate = true,
+                Z = 6
+            })
+        end
+
+        function Tiles:Set(Name, Value)
+            local Text = Tiles.Values[tostring(Name)]
+
+            if Text then
+                Text.Instance.Text = tostring(Value)
+            end
+        end
+
+        return setmetatable(Tiles, Library)
+    end
+
+    Library.Graph = function(Self, Params)
+        Params = Params or { }
+
+        local Section = Self
+
+        local Graph = {
+            Name = tostring(Params.Name or "Graph"),
+            Unit = tostring(Params.Unit or ""),
+            Samples = math.clamp(math.floor(Params.Samples or 36), 8, 80),
+            Floor = Params.Min or 1,
+            Max = Params.Max,
+            Values = { },
+            Items = { }
+        }
+
+        local Pad = 14
+        local PlotH = Params.Height or 64
+        local Count = Graph.Samples
+
+        local Row = Section:AddRow(PlotH + 44, Graph.Name)
+
+        MakeText({
+            Parent = Row.Instance,
+            Text = Graph.Name,
+            TextSize = 14,
+            Pos = UDim2.fromOffset(Pad, 8),
+            Size = UDim2.fromOffset(Section.Width - Pad * 2 - 100, 18),
+            Color = "DimText",
+            Truncate = true,
+            Z = 5
+        })
+
+        Graph.Items.Value = MakeText({
+            Parent = Row.Instance,
+            Text = "-",
+            TextSize = 15,
+            Bold = true,
+            Anchor = Vector2.new(1, 0),
+            Pos = UDim2.fromOffset(Section.Width - Pad, 8),
+            Size = UDim2.fromOffset(100, 18),
+            Color = "Text",
+            Align = Enum.TextXAlignment.Right,
+            Z = 5
+        })
+
+        local PlotW = Section.Width - Pad * 2
+
+        local Plot = MakeFrame({
+            Parent = Row.Instance,
+            Pos = UDim2.fromOffset(Pad, 32),
+            Size = UDim2.fromOffset(PlotW, PlotH),
+            Color = "Element",
+            Round = 8,
+            Clip = true,
+            Z = 5
+        })
+
+        local Gap = 2
+        local BarW = math.max(math.floor((PlotW - 12 - Gap * (Count - 1)) / Count), 2)
+        local StartX = math.floor((PlotW - (Count * BarW + (Count - 1) * Gap)) / 2)
+        local Bars = { }
+
+        for Index = 1, Count do
+            local Bar = MakeFrame({
+                Parent = Plot.Instance,
+                Anchor = Vector2.new(0, 1),
+                Pos = UDim2.fromOffset(StartX + (Index - 1) * (BarW + Gap), PlotH - 6),
+                Size = UDim2.fromOffset(BarW, 2),
+                Color = "Accent",
+                Round = 2,
+                Z = 6
+            })
+
+            Bar.Instance.Visible = false
+            Bars[Index] = Bar
+        end
+
+        local function Paint()
+            local Top = Graph.Max or Graph.Floor
+
+            if not Graph.Max then
+                for _, Value in Graph.Values do
+                    if Value > Top then Top = Value end
+                end
+            end
+
+            Top = math.max(Top, 1)
+
+            local Shift = Count - #Graph.Values
+
+            for Index = 1, Count do
+                local Value = Graph.Values[Index - Shift]
+                local Bar = Bars[Index].Instance
+
+                if Value then
+                    Bar.Visible = true
+                    Bar.Size = UDim2.fromOffset(BarW, math.max(math.floor((PlotH - 12) * math.clamp(Value / Top, 0, 1)), 2))
+                else
+                    Bar.Visible = false
+                end
+            end
+        end
+
+        function Graph:Push(Value)
+            Value = tonumber(Value) or 0
+
+            table.insert(Graph.Values, Value)
+
+            if #Graph.Values > Count then
+                table.remove(Graph.Values, 1)
+            end
+
+            Graph.Items.Value.Instance.Text = tostring(math.floor(Value + 0.5)) .. Graph.Unit
+            Paint()
+        end
+
+        return setmetatable(Graph, Library)
+    end
+
     Library.ThemeConfig = function(Self, Params)
         Params = Params or { }
 

@@ -97,7 +97,7 @@ local Window = Codexa:Window({
 })
 
 --------------------------------------------------------------------------------------------------
--- Tab 0: Main (session). It is created first, so it is the tab the menu opens on.
+-- Tab 0: Main (the dashboard). It is created first, so it is the tab the menu opens on.
 --------------------------------------------------------------------------------------------------
 
 local Main = Window:Tab({
@@ -105,43 +105,112 @@ local Main = Window:Tab({
     Icon = "layout-dashboard"
 })
 
--- Sub tab: session --------------------------------------------------------------------------------
+-- Sub tab: dashboard ------------------------------------------------------------------------------
+-- The Main tab is only this dashboard: the game (picture, name, creator), you, live numbers and a few graphs.
+-- Hero / Tiles / Graph are ready-made pieces of the library (see Library.lua, "Dashboard pieces").
 
-local SessionPage = Main:SubTab({
-    Name = "Session",
-    Icon = "user"
+local Dashboard = Main:SubTab({
+    Name = "Dashboard",
+    Icon = "layout-dashboard"
 })
 
 local LocalPlayer = Players.LocalPlayer
+local StartedAt = os.clock()
 
-local PlayerInfo = SessionPage:Section({
-    Name = "Player",
+-- the game: picture, name, creator, and the live numbers under it
+local GameSection = Dashboard:Section({
+    Name = "Game",
     Side = 1
 })
 
-PlayerInfo:Stat({
-    Name = "Username",
-    Value = LocalPlayer.Name
+local GameHero = GameSection:Hero({
+    Title = "Loading...",
+    Subtitle = "",
+    Placeholder = "gamepad-2",
+    Pills = {
+        { Name = "Place", Value = game.PlaceId }
+    }
 })
 
-PlayerInfo:Stat({
-    Name = "Display name",
-    Value = LocalPlayer.DisplayName
+local GameTiles = GameSection:Tiles({
+    Columns = 2,
+    Tiles = {
+        { Name = "Players", Value = "-", Icon = "users" },
+        { Name = "Ping", Value = "-", Icon = "wifi" },
+        { Name = "FPS", Value = "-", Icon = "activity" },
+        { Name = "Playing for", Value = "0m", Icon = "clock" }
+    }
 })
 
-PlayerInfo:Stat({
-    Name = "User ID",
-    Value = LocalPlayer.UserId
+-- the name, creator and picture need a web call, so they fill in a moment later
+task.spawn(function()
+    local Ok, Product = pcall(function()
+        return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
+    end)
+
+    if Ok and type(Product) == "table" then
+        GameHero:SetTitle(Product.Name or "Unknown game")
+
+        local Creator = type(Product.Creator) == "table" and Product.Creator.Name or nil
+
+        GameHero:SetSubtitle(Creator and ("by " .. Creator) or "")
+
+        local Icon = tonumber(Product.IconImageAssetId)
+
+        if Icon and Icon ~= 0 then
+            GameHero:SetImage(Icon)
+        else
+            GameHero:SetImage("rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150")
+        end
+    else
+        GameHero:SetTitle("Game " .. game.PlaceId)
+    end
+end)
+
+-- you
+local YouSection = Dashboard:Section({
+    Name = "You",
+    Side = 1
 })
 
-PlayerInfo:Stat({
-    Name = "Account age",
-    Value = LocalPlayer.AccountAge .. " days"
+local Hour = tonumber(os.date("%H")) or 12
+local Greeting = Hour < 5 and "Good night" or Hour < 12 and "Good morning" or Hour < 18 and "Good afternoon" or "Good evening"
+
+YouSection:Hero({
+    Image = "rbxthumb://type=AvatarHeadShot&id=" .. LocalPlayer.UserId .. "&w=150&h=150",
+    Title = Greeting .. ", " .. LocalPlayer.DisplayName,
+    Subtitle = "@" .. LocalPlayer.Name .. "  -  " .. LocalPlayer.AccountAge .. " days on Roblox",
+    Round = 36,
+    Placeholder = "user",
+    Pills = {
+        { Name = "ID", Value = LocalPlayer.UserId }
+    }
 })
 
-local ScriptInfo = SessionPage:Section({
+-- performance
+local PerformanceSection = Dashboard:Section({
+    Name = "Performance",
+    Side = 2
+})
+
+local FpsGraph = PerformanceSection:Graph({
+    Name = "Frame rate",
+    Unit = " fps",
+    Samples = 36,
+    Min = 60
+})
+
+local PingGraph = PerformanceSection:Graph({
+    Name = "Ping",
+    Unit = " ms",
+    Samples = 36,
+    Min = 100
+})
+
+-- script
+local ScriptInfo = Dashboard:Section({
     Name = "Script",
-    Side = 1
+    Side = 2
 })
 
 local ExecutorName = "Unknown"
@@ -172,65 +241,36 @@ local MenuKeyStat = ScriptInfo:Stat({
     Value = Codexa.IsMobile and "Top bar" or Codexa.MenuKeybind.Name
 })
 
-local ServerInfo = SessionPage:Section({
-    Name = "Server",
-    Side = 2
-})
-
-local GameStat = ServerInfo:Stat({
-    Name = "Game",
-    Value = "..."
-})
-
-ServerInfo:Stat({
-    Name = "Place ID",
-    Value = game.PlaceId
-})
-
-local ServerPlayers = ServerInfo:Stat({
-    Name = "Players",
-    Value = "..."
-})
-
-local PingStat = ServerInfo:Stat({
-    Name = "Ping",
-    Value = "..."
-})
-
-local FpsStat = ServerInfo:Stat({
-    Name = "FPS",
-    Value = "..."
-})
-
--- the game name needs a web call, so it fills in a moment later
-task.spawn(function()
-    local Ok, Product = pcall(function()
-        return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
-    end)
-
-    if Ok and type(Product) == "table" and Product.Name then
-        GameStat:Set(Product.Name)
-    end
-end)
-
 local MainFrames = 0
 
 Codexa:Connect(game:GetService("RunService").RenderStepped, function()
     MainFrames += 1
 end)
 
--- one tick per second: the live numbers
+-- one tick per second: the live numbers and the graphs
 Codexa:Thread(function()
     while task.wait(1) do
-        ServerPlayers:Set(#Players:GetPlayers() .. " / " .. Players.MaxPlayers)
-        FpsStat:Set(MainFrames)
+        local Online = #Players:GetPlayers()
+
+        GameTiles:Set("Players", Online .. " / " .. Players.MaxPlayers)
+        GameTiles:Set("FPS", MainFrames)
+        FpsGraph:Push(MainFrames)
         MainFrames = 0
 
         local PingOk, Ping = pcall(function()
             return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
         end)
 
-        PingStat:Set(PingOk and (math.floor(Ping + 0.5) .. " ms") or "n/a")
+        if PingOk then
+            GameTiles:Set("Ping", math.floor(Ping + 0.5) .. " ms")
+            PingGraph:Push(Ping)
+        else
+            GameTiles:Set("Ping", "n/a")
+        end
+
+        local Minutes = math.floor((os.clock() - StartedAt) / 60)
+
+        GameTiles:Set("Playing for", Minutes >= 60 and (math.floor(Minutes / 60) .. "h " .. Minutes % 60 .. "m") or (Minutes .. "m"))
 
         if not Codexa.IsMobile then
             MenuKeyStat:Set(Codexa.MenuKeybind.Name)
