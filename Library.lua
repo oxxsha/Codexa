@@ -5110,7 +5110,8 @@ local Library = { } do
             local ProfPad = 12
             local CardH = math.clamp(H - 300, 160, 200)
             local Inner = ProfW - ProfPad * 2
-            local CW = Inner - 8
+            local CardPad = 12
+            local CW = Inner - 8 - CardPad * 2
             local ShiftApplied = 0
 
             local KeyGreen = Color3.fromRGB(72, 214, 168)
@@ -5368,42 +5369,82 @@ local Library = { } do
                 end
             end
 
+            local BodyParts = {
+                HumanoidRootPart = true, Head = true, Torso = true, ["Left Arm"] = true, ["Right Arm"] = true,
+                ["Left Leg"] = true, ["Right Leg"] = true, UpperTorso = true, LowerTorso = true,
+                LeftUpperArm = true, LeftLowerArm = true, LeftHand = true, RightUpperArm = true, RightLowerArm = true,
+                RightHand = true, LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true, RightUpperLeg = true,
+                RightLowerLeg = true, RightFoot = true
+            }
+
+            -- only used when the avatar cannot be fetched: a copy of the live character with everything the game added
+            -- (tools in the hand, models, loose parts) removed; only the body, clothes and accessories stay
+            local function CleanLiveCopy()
+                local Character = LocalPlayer.Character
+
+                if not Character then return nil end
+
+                local Was = Character.Archivable
+                Character.Archivable = true
+
+                local Ok, Clone = pcall(function()
+                    return Character:Clone()
+                end)
+
+                Character.Archivable = Was
+
+                if not Ok or not Clone then return nil end
+
+                for _, Child in Clone:GetChildren() do
+                    local Keep = Child:IsA("Humanoid") or Child:IsA("Accoutrement") or Child:IsA("Shirt")
+                        or Child:IsA("Pants") or Child:IsA("ShirtGraphic") or Child:IsA("BodyColors")
+                        or Child:IsA("CharacterMesh") or (Child:IsA("BasePart") and BodyParts[Child.Name] == true)
+
+                    if not Keep then
+                        pcall(function() Child:Destroy() end)
+                    end
+                end
+
+                return Clone
+            end
+
+            -- the preview is the player's avatar as Roblox has it (no tool in the hand, no game morph). It is fetched once
+            -- and kept; until it arrives the headshot stays visible.
             local function LoadCharacter()
                 ClearModel()
 
                 local Token = Viewer.Token
-                local Character = LocalPlayer.Character
 
-                if Character then
-                    local Was = Character.Archivable
-                    Character.Archivable = true
-
-                    local Ok, Clone = pcall(function()
-                        return Character:Clone()
+                if Viewer.Template then
+                    local Ok, Copy = pcall(function()
+                        return Viewer.Template:Clone()
                     end)
 
-                    Character.Archivable = Was
-
-                    if Ok and Clone then
-                        Mount(Clone)
+                    if Ok and Copy then
+                        Mount(Copy)
                         return
                     end
                 end
 
-                -- no character to copy (yet): ask Roblox for a model that wears the player's avatar
                 task.spawn(function()
                     local Ok, Built = pcall(function()
                         return Players:CreateHumanoidModelFromUserId(LocalPlayer.UserId)
                     end)
 
-                    if not Ok or not Built then return end
+                    if Ok and Built then
+                        Built.Archivable = true
+                        Viewer.Template = Built
 
-                    if Token ~= Viewer.Token or not Profile.IsOpen then
-                        Built:Destroy()
+                        if Token == Viewer.Token and Profile.IsOpen and not Model then
+                            Mount(Built:Clone())
+                        end
+
                         return
                     end
 
-                    Mount(Built)
+                    if Token == Viewer.Token and Profile.IsOpen and not Model then
+                        Mount(CleanLiveCopy())
+                    end
                 end)
             end
 
@@ -5411,7 +5452,7 @@ local Library = { } do
                 if not Model or not Model.Parent then return end
                 if not ProfileWin.Instance.Visible then return end
 
-                if not Viewer.Dragging and os.clock() >= Viewer.ResumeAt then
+                if Viewer.Spin ~= false and not Viewer.Dragging and os.clock() >= Viewer.ResumeAt then
                     Viewer.Angle += Delta * 0.55
                 end
 
@@ -5489,6 +5530,49 @@ local Library = { } do
                 Profile:SetOpen(false)
             end)
 
+            local function ToolButton(Icon, OffsetX, OnTap)
+                local Glyph = MakeImage({
+                    Parent = ViewCard.Instance,
+                    Icon = Icon,
+                    Anchor = Vector2.new(1, 1),
+                    Pos = UDim2.new(1, OffsetX, 1, -12),
+                    Size = UDim2.fromOffset(16, 16),
+                    Color = "DimText",
+                    Z = 47
+                })
+
+                local Hit = MakeButton({
+                    Parent = ViewCard.Instance,
+                    Anchor = Vector2.new(1, 1),
+                    Pos = UDim2.new(1, OffsetX + 6, 1, -6),
+                    Size = UDim2.fromOffset(28, 28),
+                    Z = 48
+                })
+
+                Hit:OnHover(function()
+                    Glyph:Tween({ ImageColor3 = Library.Theme.Text })
+                end, function()
+                    Glyph:Tween({ ImageColor3 = Library.Theme.DimText })
+                end)
+
+                Hit:Connect("MouseButton1Down", OnTap)
+
+                return Glyph
+            end
+
+            local SpinGlyph
+
+            SpinGlyph = ToolButton("pause", -44, function()
+                Viewer.Spin = not (Viewer.Spin ~= false)
+                ApplyIcon(SpinGlyph.Instance, Viewer.Spin and "pause" or "play")
+            end)
+
+            ToolButton("rotate-ccw", -14, function()
+                Viewer.Angle = math.rad(25)
+                Viewer.Spin = true
+                ApplyIcon(SpinGlyph.Instance, "pause")
+            end)
+
             -- name -------------------------------------------------------------------------------------------------------
 
             MakeText({
@@ -5502,6 +5586,13 @@ local Library = { } do
                 Truncate = true,
                 Z = 42
             })
+
+            if Library.Plan then
+                local PlanName = tostring(Library.Plan)
+                local PlanShade = string.lower(PlanName) == "free" and Color3.fromRGB(150, 156, 168) or Color3.fromRGB(255, 196, 64)
+
+                MakeTag(ProfileWin.Instance, ResolveTag({ Text = PlanName, Color = PlanShade }), 43, UDim2.fromOffset(ProfW - ProfPad - 2, ProfPad + CardH + 13), Vector2.new(1, 0))
+            end
 
             MakeText({
                 Parent = ProfileWin.Instance,
@@ -5546,9 +5637,16 @@ local Library = { } do
             local Scroll = Scroller.Instance
             local CY = 2
 
+            local Body = MakeFrame({
+                Parent = Scroll,
+                Pos = UDim2.fromOffset(CardPad, 0),
+                Size = UDim2.fromOffset(CW, 10),
+                Z = 44
+            })
+
             local function Heading(Text)
                 MakeText({
-                    Parent = Scroll,
+                    Parent = Body.Instance,
                     Text = string.upper(Text),
                     TextSize = 12,
                     Bold = true,
@@ -5563,7 +5661,7 @@ local Library = { } do
 
             local function Divider()
                 MakeFrame({
-                    Parent = Scroll,
+                    Parent = Body.Instance,
                     Pos = UDim2.fromOffset(0, CY + 4),
                     Size = UDim2.fromOffset(CW, 1),
                     Color = "Element",
@@ -5575,7 +5673,7 @@ local Library = { } do
 
             local function Stat(Name, Value, OnTap)
                 MakeText({
-                    Parent = Scroll,
+                    Parent = Body.Instance,
                     Text = Name,
                     TextSize = 14,
                     Pos = UDim2.fromOffset(2, CY),
@@ -5585,7 +5683,7 @@ local Library = { } do
                 })
 
                 local Text = MakeText({
-                    Parent = Scroll,
+                    Parent = Body.Instance,
                     Text = tostring(Value),
                     TextSize = 14,
                     Anchor = Vector2.new(1, 0),
@@ -5599,7 +5697,7 @@ local Library = { } do
 
                 if OnTap then
                     MakeButton({
-                        Parent = Scroll,
+                        Parent = Body.Instance,
                         Pos = UDim2.fromOffset(0, CY - 3),
                         Size = UDim2.fromOffset(CW, 24),
                         Z = 46
@@ -5618,7 +5716,7 @@ local Library = { } do
 
             local function Action(Text, OnTap)
                 local Button = MakeFrame({
-                    Parent = Scroll,
+                    Parent = Body.Instance,
                     Pos = UDim2.fromOffset(2, CY),
                     Size = UDim2.fromOffset(CW - 4, 28),
                     Color = "Light",
@@ -5655,14 +5753,214 @@ local Library = { } do
                 return Button
             end
 
+            -- cards ---------------------------------------------------------------------------------------------------
+            local CardTop = 0
+
+            local function CardStart(Title, Icon)
+                CY += 4
+                CardTop = CY
+
+                MakeImage({
+                    Parent = Body.Instance,
+                    Icon = Icon,
+                    Pos = UDim2.fromOffset(2, CY + 11),
+                    Size = UDim2.fromOffset(15, 15),
+                    Color = "DimIcon",
+                    Z = 45
+                })
+
+                MakeText({
+                    Parent = Body.Instance,
+                    Text = Title,
+                    TextSize = 14,
+                    Bold = true,
+                    Pos = UDim2.fromOffset(24, CY + 10),
+                    Size = UDim2.fromOffset(CW - 30, 18),
+                    Color = "Text",
+                    Z = 45
+                })
+
+                CY += 40
+            end
+
+            local function CardEnd()
+                CY += 4
+
+                MakeFrame({
+                    Parent = Body.Instance,
+                    Pos = UDim2.fromOffset(-CardPad, CardTop),
+                    Size = UDim2.fromOffset(CW + CardPad * 2, CY - CardTop),
+                    Color = "Section",
+                    Round = 10,
+                    Z = 44
+                })
+
+                CY += 10
+            end
+
+            -- up to two tiles in a row: { Icon = "clock", Name = "Session", Value = "3m", OnTap = function() end }
+            local function TileRow(Specs)
+                local TileW = math.floor((CW - 8) / #Specs)
+
+                for Index, Spec in Specs do
+                    local Tile = MakeFrame({
+                        Parent = Body.Instance,
+                        Pos = UDim2.fromOffset((Index - 1) * (TileW + 8), CY),
+                        Size = UDim2.fromOffset(TileW, 50),
+                        Color = "Element",
+                        Round = 8,
+                        Z = 45
+                    })
+
+                    MakeImage({
+                        Parent = Tile.Instance,
+                        Icon = Spec.Icon,
+                        Pos = UDim2.fromOffset(10, 9),
+                        Size = UDim2.fromOffset(13, 13),
+                        Color = "DimIcon",
+                        Z = 46
+                    })
+
+                    MakeText({
+                        Parent = Tile.Instance,
+                        Text = Spec.Name,
+                        TextSize = 12,
+                        Pos = UDim2.fromOffset(29, 7),
+                        Size = UDim2.fromOffset(TileW - 36, 16),
+                        Color = "DimText",
+                        Truncate = true,
+                        Z = 46
+                    })
+
+                    Spec.Text = MakeText({
+                        Parent = Tile.Instance,
+                        Text = tostring(Spec.Value),
+                        TextSize = 15,
+                        Bold = true,
+                        Pos = UDim2.fromOffset(10, 25),
+                        Size = UDim2.fromOffset(TileW - 20, 20),
+                        Color = "Text",
+                        Truncate = true,
+                        Z = 46
+                    })
+
+                    if Spec.OnTap then
+                        Tile:OnHover(function()
+                            Tile:Tween({ BackgroundColor3 = Library.Theme.Light })
+                        end, function()
+                            Tile:Tween({ BackgroundColor3 = Library.Theme.Element })
+                        end)
+
+                        MakeButton({
+                            Parent = Tile.Instance,
+                            Z = 47
+                        }):Connect("MouseButton1Down", Spec.OnTap)
+                    end
+                end
+
+                CY += 58
+            end
+
+            -- a button with a small icon: { Icon, Text, OnTap, Danger } laid out side by side
+            local function IconButtons(Specs)
+                local Gap = 6
+                local ButtonW = math.floor((CW - 4 - Gap * (#Specs - 1)) / #Specs)
+
+                for Index, Spec in Specs do
+                    local Button = MakeFrame({
+                        Parent = Body.Instance,
+                        Pos = UDim2.fromOffset(2 + (Index - 1) * (ButtonW + Gap), CY),
+                        Size = UDim2.fromOffset(ButtonW, 32),
+                        Color = "Element",
+                        Round = 7,
+                        Clip = true,
+                        Z = 45
+                    })
+
+                    local Glyph = { Parent = Button.Instance, Icon = Spec.Icon, Anchor = Vector2.new(0, 0.5), Pos = UDim2.new(0, 9, 0.5, 0), Size = UDim2.fromOffset(14, 14), Z = 46 }
+
+                    if Spec.Danger then Glyph.Raw = KeyRed else Glyph.Color = "DimIcon" end
+
+                    MakeImage(Glyph)
+
+                    local Label = MakeText({
+                        Parent = Button.Instance,
+                        Text = Spec.Text,
+                        TextSize = 13,
+                        Pos = UDim2.fromOffset(28, 0),
+                        Size = UDim2.new(1, -32, 1, 0),
+                        Color = "Text",
+                        Truncate = true,
+                        Z = 46
+                    })
+
+                    if Spec.Danger then SetStatColor(Label, KeyRed) end
+
+                    Button:OnHover(function()
+                        Button:Tween({ BackgroundColor3 = Library.Theme.Light })
+                    end, function()
+                        Button:Tween({ BackgroundColor3 = Library.Theme.Element })
+                    end)
+
+                    MakeButton({
+                        Parent = Button.Instance,
+                        Z = 47
+                    }):Connect("MouseButton1Down", Spec.OnTap)
+                end
+
+                CY += 40
+            end
+
             -- account
-            Heading("Account")
+            local StartedAt = os.clock()
 
-            Stat("User ID", LocalPlayer.UserId, function()
-                CopyText(LocalPlayer.UserId, "User ID")
+            local function SessionText()
+                local Minutes = math.floor((os.clock() - StartedAt) / 60)
+
+                if Minutes >= 60 then
+                    return math.floor(Minutes / 60) .. "h " .. Minutes % 60 .. "m"
+                end
+
+                return Minutes .. "m"
+            end
+
+            local AgeDays = LocalPlayer.AccountAge
+            local AgeText = AgeDays >= 365
+                and (math.floor(AgeDays / 365) .. "y " .. math.floor(AgeDays % 365 / 30) .. "m")
+                or (AgeDays .. " days")
+
+            CardStart("Account", "user")
+
+            local SessionTile = { Icon = "clock", Name = "Session", Value = SessionText() }
+
+            TileRow({
+                { Icon = "calendar", Name = "Account age", Value = AgeText },
+                SessionTile
+            })
+
+            TileRow({
+                {
+                    Icon = "hash",
+                    Name = "User ID",
+                    Value = LocalPlayer.UserId,
+                    OnTap = function()
+                        CopyText(LocalPlayer.UserId, "User ID")
+                    end
+                },
+                { Icon = Library.IsMobile and "smartphone" or "monitor", Name = "Platform", Value = Library.IsMobile and "Mobile" or "PC" }
+            })
+
+            CardEnd()
+
+            Library:Thread(function()
+                while task.wait(1) do
+                    if Library.Unloaded then return end
+
+                    if ProfileWin.Instance.Visible and SessionTile.Text then
+                        SessionTile.Text.Instance.Text = SessionText()
+                    end
+                end
             end)
-
-            Stat("Account age", tostring(LocalPlayer.AccountAge) .. " days")
 
             -- license (the key window result: Codexa:KeySystem fills Library.Key / Library.KeyInfo)
             local KeyInfo = Library.KeyInfo
@@ -5680,98 +5978,175 @@ local Library = { } do
 
                 local AutoOn = SavedOk and SavedFile == true
 
-                Divider()
-                Heading("License")
+                CardStart("License", "key-round")
 
-                local StatusStat = Stat("Status", "Active")
-                SetStatColor(StatusStat, KeyGreen)
+                -- status on the left, plan badge on the right
+                local StatusDot = MakeFrame({
+                    Parent = Body.Instance,
+                    Pos = UDim2.fromOffset(2, CY + 6),
+                    Size = UDim2.fromOffset(9, 9),
+                    Raw = KeyGreen,
+                    Round = 20,
+                    Z = 45
+                })
 
-                Stat("Key", MaskKey(UsedKey))
-                Stat("Plan", Plan)
-                Stat("Expires", Expires and os.date("%d %b %Y, %H:%M", Expires) or "Never")
+                local StatusText = MakeText({
+                    Parent = Body.Instance,
+                    Text = "Active",
+                    TextSize = 14,
+                    Bold = true,
+                    Pos = UDim2.fromOffset(17, CY + 1),
+                    Size = UDim2.fromOffset(110, 18),
+                    Color = "Text",
+                    Z = 45
+                })
 
-                local LeftStat = Stat("Time left", Expires and FormatLeft(Expires - os.time()) or "Unlimited")
+                local PlanColor = string.lower(tostring(Plan)) == "free" and Color3.fromRGB(150, 156, 168) or Color3.fromRGB(255, 196, 64)
 
-                Stat("Device ID", ShortId(Hwid))
+                MakeTag(Body.Instance, ResolveTag({ Text = tostring(Plan), Color = PlanColor }), 45, UDim2.fromOffset(CW - 2, CY + 2), Vector2.new(1, 0))
+
+                CY += 28
+
+                -- how much of the key is left (a full bar is 30 days or more)
+                local Track = MakeFrame({
+                    Parent = Body.Instance,
+                    Pos = UDim2.fromOffset(2, CY),
+                    Size = UDim2.fromOffset(CW - 4, 8),
+                    Color = "Element",
+                    Round = 4,
+                    Z = 45
+                })
+
+                local Fill = MakeFrame({
+                    Parent = Track.Instance,
+                    Size = UDim2.new(1, 0, 1, 0),
+                    Raw = KeyGreen,
+                    Round = 4,
+                    Z = 46
+                })
+
+                CY += 16
+
+                local LeftText = MakeText({
+                    Parent = Body.Instance,
+                    Text = "",
+                    TextSize = 13,
+                    Bold = true,
+                    Pos = UDim2.fromOffset(2, CY),
+                    Size = UDim2.fromOffset(CW / 2, 16),
+                    Color = "Text",
+                    Z = 45
+                })
+
+                MakeText({
+                    Parent = Body.Instance,
+                    Text = Expires and ("Ends " .. os.date("%d %b %Y", Expires)) or "No expiry",
+                    TextSize = 13,
+                    Anchor = Vector2.new(1, 0),
+                    Pos = UDim2.fromOffset(CW - 2, CY),
+                    Size = UDim2.fromOffset(CW / 2 - 4, 16),
+                    Color = "DimText",
+                    Align = Enum.TextXAlignment.Right,
+                    Z = 45
+                })
+
+                CY += 26
+
+                local function PaintLeft()
+                    if not Expires then
+                        LeftText.Instance.Text = "Unlimited"
+                        Fill.Instance.Size = UDim2.new(1, 0, 1, 0)
+                        return
+                    end
+
+                    local Left = Expires - os.time()
+                    local Color = Left < 86400 and KeyRed or (Left < 3 * 86400 and KeyOrange or KeyGreen)
+
+                    LeftText.Instance.Text = FormatLeft(Left) .. (Left > 0 and " left" or "")
+                    Fill.Instance.Size = UDim2.new(math.clamp(Left / (30 * 86400), Left > 0 and 0.04 or 0, 1), 0, 1, 0)
+                    Fill.Instance.BackgroundColor3 = Color
+                    StatusDot.Instance.BackgroundColor3 = Left <= 0 and KeyRed or (Left < 3 * 86400 and Color or KeyGreen)
+
+                    if Left <= 0 then
+                        StatusText.Instance.Text = "Expired"
+                    elseif Left < 3 * 86400 then
+                        StatusText.Instance.Text = "Expiring soon"
+                    end
+                end
+
+                PaintLeft()
+
+                Stat("Key", MaskKey(UsedKey), function()
+                    CopyText(UsedKey, "Key")
+                end)
+
+                Stat("Device ID", ShortId(Hwid), function()
+                    CopyText(Hwid, "Device ID")
+                end)
 
                 local AutoStat = Stat("Auto sign-in", AutoOn and "On" or "Off")
                 if AutoOn then SetStatColor(AutoStat, KeyGreen) end
 
                 CY += 6
 
-                Action("Copy key", function()
-                    CopyText(UsedKey, "Key")
-                end)
-
-                Action("Copy device ID", function()
-                    CopyText(Hwid, "Device ID")
-                end)
-
-                Action("Log out and forget key", function()
-                    Library:Dialog({
-                        Title = "Log out?",
-                        Content = "The saved key is removed and the menu closes. You will be asked for a key the next time you run the script.",
-                        Icon = "log-out",
-                        ConfirmText = "Log out",
-                        Danger = true,
-                        OnConfirm = function()
-                            Library:ForgetKey(SavedKeyName or Params.Name)
-                            Window:SetOpen(false)
-
-                            task.delay(Library.Animation.Time + 0.12, function()
-                                Library:Unload()
-                            end)
+                IconButtons({
+                    {
+                        Icon = "copy",
+                        Text = "Key",
+                        OnTap = function()
+                            CopyText(UsedKey, "Key")
                         end
-                    })
-                end)
+                    },
+                    {
+                        Icon = "fingerprint",
+                        Text = "Device",
+                        OnTap = function()
+                            CopyText(Hwid, "Device ID")
+                        end
+                    },
+                    {
+                        Icon = "log-out",
+                        Text = "Log out",
+                        Danger = true,
+                        OnTap = function()
+                            Library:Dialog({
+                                Title = "Log out?",
+                                Content = "The saved key is removed and the menu closes. You will be asked for a key the next time you run the script.",
+                                Icon = "log-out",
+                                ConfirmText = "Log out",
+                                Danger = true,
+                                OnConfirm = function()
+                                    Library:ForgetKey(SavedKeyName or Params.Name)
+                                    Window:SetOpen(false)
 
-                MakeText({
-                    Parent = Scroll,
-                    Text = Expires and "When the key runs out the menu closes. Get a new key and run the script again."
-                        or "This key never expires. It stays tied to this device.",
-                    TextSize = 12,
-                    Pos = UDim2.fromOffset(2, CY),
-                    Size = UDim2.fromOffset(CW - 4, 32),
-                    Color = "DimText",
-                    Wrap = true,
-                    Z = 45
+                                    task.delay(Library.Animation.Time + 0.12, function()
+                                        Library:Unload()
+                                    end)
+                                end
+                            })
+                        end
+                    }
                 })
 
-                CY += 40
+                CardEnd()
 
-                -- one tick per second: the countdown and its colors
+                -- one tick per second: the countdown, the bar and their colors
                 Library:Thread(function()
                     while task.wait(1) do
                         if Library.Unloaded then return end
-                        if not Expires then continue end
 
-                        local Left = Expires - os.time()
-
-                        LeftStat.Instance.Text = FormatLeft(Left)
-
-                        if Left <= 0 then
-                            StatusStat.Instance.Text = "Expired"
-                            SetStatColor(StatusStat, KeyRed)
-                            SetStatColor(LeftStat, KeyRed)
-                        elseif Left < 86400 then
-                            StatusStat.Instance.Text = "Expiring soon"
-                            SetStatColor(StatusStat, KeyRed)
-                            SetStatColor(LeftStat, KeyRed)
-                        elseif Left < 3 * 86400 then
-                            StatusStat.Instance.Text = "Expiring soon"
-                            SetStatColor(StatusStat, KeyOrange)
-                            SetStatColor(LeftStat, KeyOrange)
+                        if Expires and ProfileWin.Instance.Visible then
+                            PaintLeft()
                         end
                     end
                 end)
             end
 
             -- interface settings
-            Divider()
-            Heading("Interface")
+            CardStart("Interface", "sliders-horizontal")
 
             MakeText({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Text = "Interface scale",
                 TextSize = 14,
                 Pos = UDim2.fromOffset(2, CY),
@@ -5781,7 +6156,7 @@ local Library = { } do
             })
 
             ScaleValue = MakeText({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Text = "100%",
                 TextSize = 14,
                 Anchor = Vector2.new(1, 0),
@@ -5793,7 +6168,7 @@ local Library = { } do
             })
 
             local ScaleTrack = MakeFrame({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Pos = UDim2.fromOffset(2, CY + 28),
                 Size = UDim2.fromOffset(CW - 4, 8),
                 Color = "Light",
@@ -5824,7 +6199,7 @@ local Library = { } do
             })
 
             local ScaleHit = MakeButton({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Pos = UDim2.fromOffset(-4, CY + 22),
                 Size = UDim2.fromOffset(CW + 8, 22),
                 Z = 48
@@ -5881,7 +6256,7 @@ local Library = { } do
 
             -- menu key (PC) / menu button (phone)
             MakeText({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Text = Floating and "Menu button" or "Menu toggle",
                 TextSize = 14,
                 Anchor = Vector2.new(0, 0.5),
@@ -5892,7 +6267,7 @@ local Library = { } do
             })
 
             local KeyIcon = MakeImage({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Icon = "command",
                 Anchor = Vector2.new(1, 0.5),
                 Pos = UDim2.fromOffset(CW - 2, CY + 10),
@@ -5902,7 +6277,7 @@ local Library = { } do
             })
 
             local KeyIconHit = MakeButton({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Anchor = Vector2.new(1, 0.5),
                 Pos = UDim2.fromOffset(CW + 4, CY + 10),
                 Size = UDim2.fromOffset(26, 26),
@@ -6047,7 +6422,7 @@ local Library = { } do
             end)
 
             MakeText({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Text = "Reduce animations",
                 TextSize = 14,
                 Anchor = Vector2.new(0, 0.5),
@@ -6058,7 +6433,7 @@ local Library = { } do
             })
 
             local Switch = MakeFrame({
-                Parent = Scroll,
+                Parent = Body.Instance,
                 Anchor = Vector2.new(1, 0.5),
                 Pos = UDim2.fromOffset(CW - 2, CY + 10),
                 Size = UDim2.fromOffset(34, 18),
@@ -6135,6 +6510,8 @@ local Library = { } do
                     end
                 })
             end)
+
+            CardEnd()
 
             Scroll.CanvasSize = UDim2.fromOffset(0, CY + 8)
 
