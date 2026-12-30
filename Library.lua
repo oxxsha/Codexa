@@ -10712,10 +10712,14 @@ local Library = { } do
             Padding = UDim.new(0, 8)
         })
 
+        -- the info rows and the theme panel share the right column: the rows get tighter when the window is short
+        local InfoPitch = math.clamp(math.floor((ContentH - 282) / 4) - 1, 24, 32)
+        local InfoH = 76 + 4 * InfoPitch
+
         Items.InfoPanel = MakeFrame({
             Parent = Page.Instance,
             Pos = UDim2.fromOffset(Col2X, 0),
-            Size = UDim2.fromOffset(ColW, 204),
+            Size = UDim2.fromOffset(ColW, InfoH),
             Color = "Section",
             Round = 10,
             Z = 3
@@ -10734,7 +10738,7 @@ local Library = { } do
         local InfoRows = { }
 
         local function InfoRow(Index, Icon, Label)
-            local Y = 44 + (Index - 1) * 32
+            local Y = 44 + (Index - 1) * InfoPitch
 
             MakeImage({
                 Parent = Items.InfoPanel.Instance,
@@ -10771,7 +10775,7 @@ local Library = { } do
             if Index < 5 then
                 MakeFrame({
                     Parent = Items.InfoPanel.Instance,
-                    Pos = UDim2.fromOffset(14, Y + 27),
+                    Pos = UDim2.fromOffset(14, Y + InfoPitch - 5),
                     Size = UDim2.fromOffset(ColW - 28, 1),
                     Color = "Element",
                     Z = 4
@@ -10821,7 +10825,7 @@ local Library = { } do
 
         Items.ThemePanel = MakeFrame({
             Parent = Page.Instance,
-            Pos = UDim2.fromOffset(Col2X, 216),
+            Pos = UDim2.fromOffset(Col2X, InfoH + 12),
             Size = UDim2.fromOffset(ColW, 194),
             Color = "Section",
             Round = 10,
@@ -12558,11 +12562,13 @@ local Library = { } do
                 end
 
                 if not Allowed then
-                    -- locked: nothing is remembered, nothing runs
+                    -- locked: nothing is remembered, nothing runs (the shown default stays, a toggle starts off)
                     Own.Flag = nil
-                    Own.Default = nil
-
                     Own.Callback = function() end
+
+                    if Name == "Toggle" then
+                        Own.Default = false
+                    end
                 end
 
                 local FirstRow = type(Self.Rows) == "table" and #Self.Rows + 1 or nil

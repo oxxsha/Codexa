@@ -316,15 +316,6 @@ Toggles:Toggle({
     Flag = "demo_risky"
 })
 
--- Plan = "Pro": locked (dimmed, with a lock and a PRO badge) until the key's plan is Pro or higher.
--- The demo keys above: CODEXA-FREE-2026 is Free (locked), CODEXA-PRO-8431 and CODEXA-LIFETIME unlock it.
-Toggles:Toggle({
-    Name = "Pro feature (demo)",
-    Plan = "Pro",
-    Default = false,
-    Flag = "demo_pro"
-})
-
 Toggles:Toggle({
     Name = "Simple toggle",
     Default = false,
@@ -556,7 +547,7 @@ Dropdowns:Dropdown({
     Items = ColorNames,
     Colors = ColorMap,
     Default = "Violet",
-    Flag = "demo_color",
+    Flag = "demo_box_color",
     Callback = function(Name)
         -- ColorMap[Name] is the Color3 that was picked
     end
@@ -665,6 +656,110 @@ Typing:Colorpicker({
     Callback = function(Color, Alpha)
         if Ready then print("color:", Color, "alpha:", Alpha) end
     end
+})
+
+-- Sub tab: pro ------------------------------------------------------------------------------------
+-- Plan = "Pro" works on every component, not only on toggles: below that plan the control is dimmed with a lock
+-- and a PRO badge, tapping it explains why, and its callback never runs. The demo keys above: CODEXA-FREE-2026 is
+-- Free (everything here is locked), CODEXA-PRO-8431 and CODEXA-LIFETIME unlock it.
+-- (A control with a Flag keeps its value in the config; a locked one does not.)
+
+local ProTab = Components:SubTab({
+    Name = "Pro",
+    Icon = "crown"
+})
+
+local ProLeft = ProTab:Section({
+    Name = "Pro controls",
+    Side = 1
+})
+
+ProLeft:Toggle({
+    Name = "Pro toggle",
+    Plan = "Pro",
+    Flag = "demo_pro_toggle",
+    Callback = function(Value)
+        if Ready then Notify("Pro toggle", Value and "On" or "Off", "crown") end
+    end
+})
+
+ProLeft:Slider({
+    Name = "Pro slider",
+    Plan = "Pro",
+    Min = 0,
+    Max = 100,
+    Default = 40,
+    Suffix = "%",
+    Flag = "demo_pro_slider"
+})
+
+ProLeft:RangeSlider({
+    Name = "Pro range",
+    Plan = "Pro",
+    Min = 0,
+    Max = 1000,
+    Default = {
+        200,
+        600
+    },
+    MinGap = 50,
+    Suffix = "m",
+    Flag = "demo_pro_range"
+})
+
+ProLeft:Button({
+    Name = "Pro button",
+    Plan = "Pro",
+    Callback = function()
+        Notify("Pro button", "Clicked", "crown")
+    end
+})
+
+local ProRight = ProTab:Section({
+    Name = "More pro controls",
+    Side = 2
+})
+
+ProRight:Dropdown({
+    Name = "Pro dropdown",
+    Plan = "Pro",
+    Items = {
+        "Banana",
+        "Cherry",
+        "Grape"
+    },
+    Tags = {
+        Cherry = "Risky",
+        Grape = "Beta"
+    },
+    Default = "Banana",
+    Flag = "demo_pro_dropdown"
+})
+
+ProRight:Textbox({
+    Name = "Pro text",
+    Plan = "Pro",
+    Placeholder = "only on the Pro plan",
+    Flag = "demo_pro_text"
+})
+
+ProRight:Keybind({
+    Name = "Pro keybind",
+    Plan = "Pro",
+    Default = Enum.KeyCode.J,
+    Flag = "demo_pro_key"
+})
+
+ProRight:Colorpicker({
+    Name = "Pro color",
+    Plan = "Pro",
+    Default = Color3.fromRGB(255, 196, 64),
+    Flag = "demo_pro_color"
+})
+
+ProRight:Label({
+    Name = "Pro label",
+    Plan = "Pro"
 })
 
 --------------------------------------------------------------------------------------------------
