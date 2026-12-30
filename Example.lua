@@ -31,6 +31,9 @@ end
 --   Keys      a list kept inside the script: "KEY", or { Key = "KEY", Expires = <os.time>, Hwid = "<device id>" }
 --   Endpoint  a link of your own key server, "{key}" and "{hwid}" are filled in; answer JSON { "valid": true } or "true"
 --   Validate  your own function(Key, Hwid) -> Ok, Message   (may make http calls)
+--   Provider  a ready-made key service: "luarmor" (ScriptId = "...") or "licensegate" (UserId = "...", Scope = "...")
+-- Plans = { "Free", "Pro", "Lifetime" } sets the order of the plans (lowest first). The plan of a key is its Note
+-- (or Plan / Tier); a control with Plan = "Pro" stays locked until the key's plan is Pro or higher.
 -- Keys inside the script can be read by anyone who has the script. For real protection use Endpoint / Validate and
 -- send the main script only after a good answer: loadstring(Info.Body)() (Info.Body is the raw server answer).
 local KEY_NAME = "Codexa" -- also the name of the saved key file: Codexa:ForgetKey(KEY_NAME) removes it
@@ -48,7 +51,11 @@ local Verified = Codexa:KeySystem({
         { Key = "CODEXA-LIFETIME", Note = "Lifetime" }
     },
 
+    Plans = { "Free", "Pro", "Lifetime" },
+
     -- Endpoint = "https://your-server.com/verify?key={key}&hwid={hwid}",
+    -- Provider = "luarmor", ScriptId = "your-script-id",
+    -- Provider = "licensegate", UserId = "your-licensegate-user-id",
 
     GetKeyLink = "https://example.com/getkey",
     DiscordLink = "https://discord.gg/yourinvite",
@@ -309,6 +316,15 @@ Toggles:Toggle({
     Flag = "demo_risky"
 })
 
+-- Plan = "Pro": locked (dimmed, with a lock and a PRO badge) until the key's plan is Pro or higher.
+-- The demo keys above: CODEXA-FREE-2026 is Free (locked), CODEXA-PRO-8431 and CODEXA-LIFETIME unlock it.
+Toggles:Toggle({
+    Name = "Pro feature (demo)",
+    Plan = "Pro",
+    Default = false,
+    Flag = "demo_pro"
+})
+
 Toggles:Toggle({
     Name = "Simple toggle",
     Default = false,
@@ -524,6 +540,26 @@ Sliders:RangeSlider({
 local Dropdowns = Inputs:Section({
     Name = "Dropdowns",
     Side = 2
+})
+
+-- Colors = { [option] = Color3 (or "#RRGGBB") }: a color dot beside every name, in the list and in the box.
+-- Codexa.AccentColors is a ready-made list of named colors (Violet, Blue, Mint, ...), handy for an accent / esp color pick.
+local ColorNames, ColorMap = { }, { }
+
+for _, Entry in Codexa.AccentColors do
+    table.insert(ColorNames, Entry.Name)
+    ColorMap[Entry.Name] = Entry.Color
+end
+
+Dropdowns:Dropdown({
+    Name = "Box color",
+    Items = ColorNames,
+    Colors = ColorMap,
+    Default = "Violet",
+    Flag = "demo_color",
+    Callback = function(Name)
+        -- ColorMap[Name] is the Color3 that was picked
+    end
 })
 
 -- Tags = { [option] = tag }: a tag is a text ("New", "Beta", "Hot", "Safe", "Risky", "Ban risk") or a table
@@ -808,6 +844,13 @@ Window:Watermark({
 task.delay(0.5, function()
     Ready = true
 end)
+
+-- Update check: a newer version shows a banner inside the window. Url answers plain text ("1.5") or
+-- JSON { "version": "1.5", "notes": "...", "message": "..." }. Put a version.txt next to your script on GitHub:
+-- Codexa:CheckUpdate({
+--     Version = "1.4",
+--     Url = "https://raw.githubusercontent.com/you/repo/main/version.txt"
+-- })
 
 -- the key details live in the profile window; Codexa.KeyInfo is filled in by Codexa:KeySystem
 local KeyExpires = Codexa.KeyInfo and Codexa.KeyInfo.Expires

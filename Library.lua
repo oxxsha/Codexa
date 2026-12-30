@@ -1936,6 +1936,59 @@ local Library = { } do
         }
     end
 
+    -- a color as Color3, or "#RRGGBB" (anything else gives nil)
+    local function ToColor3(Value)
+        if typeof(Value) == "Color3" then return Value end
+
+        if type(Value) == "string" then
+            local Ok, Color = pcall(Color3.fromHex, Value)
+
+            if Ok then return Color end
+        end
+
+        return nil
+    end
+
+    local function ColorsMatch(A, B)
+        return math.abs(A.R - B.R) < 0.006 and math.abs(A.G - B.G) < 0.006 and math.abs(A.B - B.B) < 0.006
+    end
+
+    -- the same colors, with a name: Dropdown { Colors = { Red = Color3.fromRGB(235, 87, 87) } } shows a dot beside each name
+    Library.AccentColors = {
+        { Name = "Violet", Color = Color3.fromRGB(179, 165, 255) },
+        { Name = "Indigo", Color = Color3.fromRGB(120, 132, 255) },
+        { Name = "Blue", Color = Color3.fromRGB(96, 170, 255) },
+        { Name = "Cyan", Color = Color3.fromRGB(72, 200, 214) },
+        { Name = "Mint", Color = Color3.fromRGB(72, 214, 168) },
+        { Name = "Lime", Color = Color3.fromRGB(150, 220, 90) },
+        { Name = "Yellow", Color = Color3.fromRGB(255, 214, 90) },
+        { Name = "Orange", Color = Color3.fromRGB(255, 170, 60) },
+        { Name = "Coral", Color = Color3.fromRGB(245, 130, 120) },
+        { Name = "Red", Color = Color3.fromRGB(235, 87, 87) },
+        { Name = "Pink", Color = Color3.fromRGB(240, 118, 150) }
+    }
+
+    local function MakeDot(Parent, Color, Size, Pos, Anchor, Z)
+        local Dot = MakeFrame({
+            Parent = Parent,
+            Anchor = Anchor,
+            Pos = Pos,
+            Size = UDim2.fromOffset(Size, Size),
+            Raw = Color,
+            Round = 20,
+            Z = Z
+        })
+
+        Library:Create("UIStroke", {
+            Parent = Dot.Instance,
+            Color = Color3.new(1, 1, 1),
+            Thickness = 1,
+            Transparency = 0.82
+        })
+
+        return Dot
+    end
+
     local function MakeTag(Parent, Tag, Z, Pos, Anchor)
         local Shown = string.upper(Tag.Text)
         local Width = math.ceil(MeasureText(Shown, 11, 200, UiFontBold).X) + 12
@@ -2103,21 +2156,27 @@ local Library = { } do
             ApplySearch(Items.Search.Instance.Text)
         end)
 
-        function Popup:AddRow(Text, TagSpec)
+        function Popup:AddRow(Text, TagSpec, ColorSpec)
             local Tag = ResolveTag(TagSpec)
+            local Dot = ToColor3(ColorSpec)
+            local TextX = Dot and 36 or 11
 
             local Built = MakeAccentRow({
                 Parent = Items.Scroll.Instance,
                 Size = UDim2.new(1, -4, 0, RowHeight - 4),
                 Text = Text,
                 TextSize = 14,
-                LabelSize = UDim2.new(1, -20, 1, 0),
+                LabelSize = UDim2.new(1, -(TextX + 9), 1, 0),
                 LineX = 8,
                 LineH = 16,
-                TextX = 11,
-                TextActiveX = 20,
+                TextX = TextX,
+                TextActiveX = TextX + 9,
                 Z = Level + 1
             })
+
+            if Dot then
+                MakeDot(Built.Row.Instance, Dot, 14, UDim2.new(0, 17, 0.5, 0), Vector2.new(0, 0.5), Level + 2)
+            end
 
             local Data = {
                 Name = Text,
@@ -2129,7 +2188,7 @@ local Library = { } do
             if Tag then
                 local _, TagW = MakeTag(Built.Row.Instance, Tag, Level + 2, UDim2.new(1, -8, 0.5, 0), Vector2.new(1, 0.5))
 
-                Built.Label.Instance.Size = UDim2.new(1, -(TagW + 28), 1, 0)
+                Built.Label.Instance.Size = UDim2.new(1, -(TextX + TagW + 16), 1, 0)
             end
 
             function Data:Set(Active, Instant)
@@ -3024,6 +3083,7 @@ local Library = { } do
             Library.Key = nil
             Library.KeyInfo = nil
             Library.KeyName = nil
+            Library.Plan = nil
             Library.KeyVerified = false
         end
 
@@ -3219,6 +3279,86 @@ local Library = { } do
             return math.floor(Value)
         end
 
+        -- Ready-made key services: Provider = "luarmor" (ScriptId = "...") or "licensegate" (UserId = "...", Scope = optional).
+        -- Each one is only a Validate function in disguise: it answers like function(Key, Hwid) -> Ok, Message, Extra, and
+        -- raising an error means "could not ask the service" (not the key's fault). Written from the services' public APIs;
+        -- try it with your own account before you ship.
+        local KeyProviders = {
+            luarmor = function(Params)
+                local Api
+
+                return function(Key, Hwid)
+                    if not Params.ScriptId then
+                        error("Provider luarmor needs ScriptId", 0)
+                    end
+
+                    if not Api then
+                        Api = loadstring(game:HttpGet("https://sdkapi-public.luarmor.net/library.lua"))()
+                    end
+
+                    Api.script_id = Params.ScriptId
+
+                    local Back = Api.check_key(Key)
+                    local Code = type(Back) == "table" and Back.code or nil
+
+                    if Code == "KEY_VALID" then
+                        local Data = type(Back.data) == "table" and Back.data or { }
+
+                        return true, nil, { Expires = Data.auth_expire, Note = Data.note }
+                    end
+
+                    if Code == "KEY_EXPIRED" then return false, "This key has expired." end
+                    if Code == "KEY_BANNED" then return false, "This key was blacklisted." end
+                    if Code == "KEY_HWID_LOCKED" then return false, "This key is locked to another device. Ask for a reset." end
+                    if Code == "KEY_INCORRECT" or Code == "KEY_INVALID" then return false, "That key is not valid." end
+
+                    error("luarmor answered " .. tostring(Code) .. " " .. tostring(type(Back) == "table" and Back.message or ""), 0)
+                end
+            end,
+
+            licensegate = function(Params)
+                local Words = {
+                    EXPIRED = "This key has expired.",
+                    NOT_ACTIVE = "This key is switched off.",
+                    LICENSE_SCOPE_FAILED = "This key is for something else.",
+                    IP_LIMIT_EXCEEDED = "This key is used in too many places.",
+                    RATE_LIMIT_EXCEEDED = "Too many tries. Wait a moment."
+                }
+
+                return function(Key, Hwid)
+                    if not Params.UserId then
+                        error("Provider licensegate needs UserId", 0)
+                    end
+
+                    local Root = string.gsub(tostring(Params.Server or "https://api.licensegate.io"), "/+$", "")
+
+                    local Url = Root .. "/license/" .. HttpService:UrlEncode(tostring(Params.UserId))
+                        .. "/" .. HttpService:UrlEncode(Key) .. "/verify"
+                        .. (Params.Scope and ("?scope=" .. HttpService:UrlEncode(tostring(Params.Scope))) or "")
+
+                    local Body = Fetch(Url)
+
+                    if type(Body) ~= "string" or Body == "" then
+                        error("licensegate could not be reached", 0)
+                    end
+
+                    local Ok, Back = pcall(function()
+                        return HttpService:JSONDecode(Body)
+                    end)
+
+                    if not Ok or type(Back) ~= "table" then
+                        error("licensegate sent an answer that could not be read", 0)
+                    end
+
+                    if Back.valid == true then
+                        return true, nil, { Plan = Params.Scope }
+                    end
+
+                    return false, Words[tostring(Back.result)] or "That key is not valid."
+                end
+            end
+        }
+
         -- runs whatever check the script set up: returns "ok" / "bad" / "error", Message, Info
         local function RawCheck(Params, Key, Hwid)
             local Info = {
@@ -3351,6 +3491,20 @@ local Library = { } do
         end
 
         Library.KeySystem = function(Self, Params)
+            if type(Params) == "table" and Params.Provider and type(Params.Validate) ~= "function" then
+                local Build = KeyProviders[string.lower(tostring(Params.Provider))]
+
+                if Build then
+                    Params.Validate = Build(Params)
+                else
+                    warn("Codexa: unknown key Provider '" .. tostring(Params.Provider) .. "' (use luarmor or licensegate, or your own Validate)")
+                end
+            end
+
+            if type(Params) == "table" and type(Params.Plans) == "table" and #Params.Plans > 0 then
+                Library.Plans = Params.Plans
+            end
+
             Params = Params or { }
 
             if Library.Unloaded or not Library.PopupHolder then return false end
@@ -3441,6 +3595,7 @@ local Library = { } do
                     Library.Key = Key
                     Library.KeyInfo = Info
                     Library.KeyName = Params.SaveName or Title
+                    Library.Plan = Info.Plan or Info.Tier or Info.Note
                     Library.KeyVerified = true
 
                     WatchExpiry(Info)
@@ -5517,7 +5672,7 @@ local Library = { } do
             if type(KeyInfo) == "table" and UsedKey then
                 local Expires = KeyInfo.Expires
                 local Hwid = KeyInfo.Hwid or (Library.GetHwid and Library:GetHwid()) or "n/a"
-                local Plan = KeyInfo.Note or (Expires and "Standard" or "Lifetime")
+                local Plan = KeyInfo.Plan or KeyInfo.Tier or KeyInfo.Note or (Expires and "Standard" or "Lifetime")
 
                 local SavedOk, SavedFile = pcall(function()
                     return isfile(Library:GetKeyPath(SavedKeyName or Params.Name))
@@ -9153,6 +9308,7 @@ local Library = { } do
             Flag = Params.Flag,
             Callback = Params.Callback or function() end,
             Tags = Params.Tags or { },
+            Colors = Params.Colors or { },
             Value = nil,
             Items = { }
         }
@@ -9203,6 +9359,7 @@ local Library = { } do
 
         -- the tag of the chosen option is shown inside the box too, next to the arrow
         local BoxTag
+        local BoxDot
 
         local function PaintBoxTag()
             if BoxTag then
@@ -9210,20 +9367,35 @@ local Library = { } do
                 BoxTag = nil
             end
 
-            local Tag = nil
+            if BoxDot then
+                BoxDot.Instance:Destroy()
+                BoxDot = nil
+            end
+
+            local Tag, Dot = nil, nil
 
             if not Dropdown.Multi and Dropdown.Value ~= nil then
                 Tag = ResolveTag(Dropdown.Tags[tostring(Dropdown.Value)])
+                Dot = ToColor3(Dropdown.Colors[tostring(Dropdown.Value)])
+            end
+
+            local Left = 0
+            local Right = 34
+
+            if Dot then
+                BoxDot = MakeDot(Items.Box.Instance, Dot, 14, UDim2.new(0, 12, 0.5, 0), Vector2.new(0, 0.5), 6)
+                Left = 24
             end
 
             if Tag then
                 local Pill, TagW = MakeTag(Items.Box.Instance, Tag, 6, UDim2.new(1, -30, 0.5, 0), Vector2.new(1, 0.5))
 
                 BoxTag = Pill
-                Items.Selected.Instance.Size = UDim2.new(1, -(TagW + 44), 1, 0)
-            else
-                Items.Selected.Instance.Size = UDim2.new(1, -34, 1, 0)
+                Right = TagW + 44
             end
+
+            Items.Selected.Instance.Position = UDim2.fromOffset(11 + Left, 0)
+            Items.Selected.Instance.Size = UDim2.new(1, -(Right + Left), 1, 0)
         end
 
         local function Report()
@@ -9278,14 +9450,15 @@ local Library = { } do
             end
         end
 
-        function Dropdown:Refresh(List, Tags)
+        function Dropdown:Refresh(List, Tags, Colors)
             if Tags then Dropdown.Tags = Tags end
+            if Colors then Dropdown.Colors = Colors end
 
             Popup:Clear()
             Dropdown.Options = List
 
             for _, Option in List do
-                Popup:AddRow(tostring(Option), Dropdown.Tags[tostring(Option)])
+                Popup:AddRow(tostring(Option), Dropdown.Tags[tostring(Option)], Dropdown.Colors[tostring(Option)])
             end
         end
 
@@ -9328,7 +9501,7 @@ local Library = { } do
         HoverSwap(Items.Box)
 
         for _, Option in Dropdown.Options do
-            Popup:AddRow(tostring(Option), Dropdown.Tags[tostring(Option)])
+            Popup:AddRow(tostring(Option), Dropdown.Tags[tostring(Option)], Dropdown.Colors[tostring(Option)])
         end
 
         if Dropdown.Default ~= nil then
@@ -10666,59 +10839,122 @@ local Library = { } do
         })
 
         local RefreshThemeUI
-        local PresetDots = { }
 
-        local function SelectPreset(Target)
-            for _, Dot in PresetDots do
-                Library:Tween({ Thickness = Dot == Target and 2 or 0 }, nil, Dot.Ring.Instance)
+        -- a small dropdown with a color dot and a name, used for the presets and the accent color
+        local function MakeMiniSelect(Pos, Anchor, Width, OnPick)
+            local Mini = { }
+
+            local Box = MakeFrame({
+                Parent = Items.ThemePanel.Instance,
+                Anchor = Anchor,
+                Pos = Pos,
+                Size = UDim2.fromOffset(Width, 26),
+                Color = "Element",
+                Round = 6,
+                Clip = true,
+                Z = 4
+            })
+
+            Mini.Dot = MakeDot(Box.Instance, Color3.new(1, 1, 1), 14, UDim2.new(0, 10, 0.5, 0), Vector2.new(0, 0.5), 5)
+
+            Mini.Name = MakeText({
+                Parent = Box.Instance,
+                Text = "",
+                TextSize = 14,
+                Pos = UDim2.fromOffset(32, 0),
+                Size = UDim2.new(1, -54, 1, 0),
+                Color = "Text",
+                Truncate = true,
+                Z = 5
+            })
+
+            local Arrow = MakeImage({
+                Parent = Box.Instance,
+                Icon = "chevron-down",
+                Anchor = Vector2.new(1, 0.5),
+                Pos = UDim2.new(1, -8, 0.5, 0),
+                Size = UDim2.fromOffset(12, 12),
+                Color = "DimText",
+                Z = 5
+            })
+
+            local Hit = MakeButton({
+                Parent = Box.Instance,
+                Z = 6
+            })
+
+            local Popup = MakeOptionPopup(function()
+                return Box.Instance
+            end)
+
+            Popup.OnState = function(Open)
+                Arrow:Tween({ Rotation = Open and 180 or 0 })
             end
+
+            Popup.OnPick = function(Data)
+                Popup:SetOpen(false)
+                OnPick(Data.Name)
+            end
+
+            Hit:Connect("MouseButton1Down", function()
+                Popup:SetOpen(not Popup.IsOpen)
+            end)
+
+            HoverSwap(Box)
+
+            function Mini:Add(Name, Color)
+                Popup:AddRow(Name, nil, Color)
+            end
+
+            function Mini:Show(Name, Color)
+                Mini.Name.Instance.Text = Name
+                Mini.Dot.Instance.BackgroundColor3 = Color
+
+                for _, Data in Popup.Order do
+                    Data:Set(Data.Name == Name, true)
+                end
+            end
+
+            return Mini
         end
 
         MakeText({
             Parent = Items.ThemePanel.Instance,
             Text = "Presets",
             TextSize = 15,
-            Pos = UDim2.fromOffset(14, 34),
+            Pos = UDim2.fromOffset(14, 35),
             Size = UDim2.fromOffset(100, 20),
             Color = "DimText",
             Z = 4
         })
 
-        for Index, Preset in Library.ThemePresets do
-            local Dot = MakeFrame({
-                Parent = Items.ThemePanel.Instance,
-                Anchor = Vector2.new(1, 0),
-                Pos = UDim2.new(1, -14 - (#Library.ThemePresets - Index) * 28, 0, 35),
-                Size = UDim2.fromOffset(18, 18),
-                Raw = Preset.Swatch or Preset.Accent,
-                Round = 20,
-                Z = 4
-            })
+        local PresetSelect
 
-            Dot.Ring = Library:Create("UIStroke", {
-                Parent = Dot.Instance,
-                Color = Color3.new(1, 1, 1),
-                Thickness = 0
-            })
+        -- which preset the current theme is (its accent and background match), or "Custom"
+        local function RefreshPresetLabel()
+            local Name = "Custom"
 
-            local Hit = MakeButton({
-                Parent = Dot.Instance,
-                Z = 5
-            })
-
-            Hit:Connect("MouseButton1Down", function()
-                Library:SetTheme(Preset)
-                SelectPreset(Dot)
-
-                if RefreshThemeUI then
-                    RefreshThemeUI()
+            for _, Preset in Library.ThemePresets do
+                if ColorsMatch(Preset.Accent, Library.Theme.Accent) and ColorsMatch(Preset.Background, Library.Theme.Background) then
+                    Name = Preset.Name
+                    break
                 end
-            end)
+            end
 
-            table.insert(PresetDots, Dot)
+            PresetSelect:Show(Name, Library.Theme.Accent)
         end
 
-        PresetDots[1].Ring.Instance.Thickness = 2
+        PresetSelect = MakeMiniSelect(UDim2.new(1, -14, 0, 32), Vector2.new(1, 0), 150, function(Name)
+            Library:SetTheme(Name)
+
+            if RefreshThemeUI then
+                RefreshThemeUI()
+            end
+        end)
+
+        for _, Preset in Library.ThemePresets do
+            PresetSelect:Add(Preset.Name, Preset.Swatch or Preset.Accent)
+        end
 
         local ThemeCells = {
             { "Background", "Background" },
@@ -10786,12 +11022,48 @@ local Library = { } do
         Items.Swatch.Halo.Instance.AnchorPoint = Vector2.new(1, 0.5)
         Items.Swatch.Halo.Instance.Position = UDim2.new(1, -14, 0, 170)
 
-        local Picker = MakeColorPopup(function()
+        local AccentSelect
+        local Picker
+
+        local function RefreshAccentLabel()
+            local Name = "Custom"
+
+            for _, Entry in Library.AccentColors do
+                if ColorsMatch(Entry.Color, Library.Theme.Accent) then
+                    Name = Entry.Name
+                    break
+                end
+            end
+
+            AccentSelect:Show(Name, Library.Theme.Accent)
+        end
+
+        Picker = MakeColorPopup(function()
             return Items.Swatch.Halo.Instance
         end, "Accent", Library.Theme.Accent, 0, function(Color)
             Items.Swatch:SetColor(Color)
             Library:SetAccent(Color)
+            RefreshAccentLabel()
         end)
+
+        AccentSelect = MakeMiniSelect(UDim2.new(1, -52, 0, 170), Vector2.new(1, 0.5), 124, function(Name)
+            for _, Entry in Library.AccentColors do
+                if Entry.Name == Name then
+                    Items.Swatch:SetColor(Entry.Color)
+                    Picker:Set(Entry.Color, 0, true)
+                    Library:SetAccent(Entry.Color)
+                    RefreshAccentLabel()
+                    break
+                end
+            end
+        end)
+
+        for _, Entry in Library.AccentColors do
+            AccentSelect:Add(Entry.Name, Entry.Color)
+        end
+
+        RefreshAccentLabel()
+        RefreshPresetLabel()
 
         Items.Swatch.Hit:Connect("MouseButton1Down", function()
             Picker:SetOpen(not Picker.IsOpen)
@@ -10800,6 +11072,8 @@ local Library = { } do
         RefreshThemeUI = function()
             Items.Swatch:SetColor(Library.Theme.Accent)
             Picker:Set(Library.Theme.Accent, 0, true)
+            RefreshAccentLabel()
+            RefreshPresetLabel()
 
             for _, Cell in ThemeCellList do
                 Cell.Swatch:SetColor(Library.Theme[Cell.Key])
@@ -10808,7 +11082,6 @@ local Library = { } do
         end
 
         table.insert(Library.ResetHooks, function()
-            SelectPreset(PresetDots[1])
             RefreshThemeUI()
         end)
 
@@ -12173,6 +12446,238 @@ local Library = { } do
                 end
             end)
         end
+    end
+
+    -- Plans and locks ---------------------------------------------------------------------------------------------------------
+    -- The key's plan comes from Info.Plan / Info.Tier / Info.Note (Keys = { Key = "...", Note = "Pro" }, or what a key service sends).
+    -- Codexa:KeySystem({ Plans = { "Free", "Pro", "Lifetime" } }) sets the order, lowest first: a higher plan includes the lower ones.
+    -- Any control can ask for a plan:  Section:Toggle({ Name = "Fly", Plan = "Pro" })
+    -- Below that plan the control is dimmed with a lock and a badge, tapping it explains why, and its callback never runs.
+    -- This is a clear message for the player, not protection: whatever is inside the script can be read. Load the premium code
+    -- only after Codexa:HasPlan("Pro") (or from your server) when it must really stay private.
+    Library.Plans = { "Free", "Pro", "Premium" }
+    Library.Plan = nil
+
+    Library.HasPlan = function(Self, Required)
+        if Required == nil or Required == false then return true end
+
+        local Order = { }
+
+        for Index, Name in Library.Plans do
+            Order[string.lower(tostring(Name))] = Index
+        end
+
+        local Want = Order[string.lower(tostring(Required))]
+        local Have = Library.Plan ~= nil and (Order[string.lower(tostring(Library.Plan))] or 0) or 1
+
+        if not Want then
+            return string.lower(tostring(Library.Plan or "")) == string.lower(tostring(Required))
+        end
+
+        return Have >= Want
+    end
+
+    local PlanColor = Color3.fromRGB(255, 196, 64)
+
+    local function LockRows(Section, FirstRow, Need)
+        local Window = Section.SubTab and Section.SubTab.Window
+
+        for Index = FirstRow, #Section.Rows do
+            local Data = Section.Rows[Index]
+            local Parent = Data and Data.Frame and Data.Frame.Instance
+
+            if Parent then
+                MakeFrame({
+                    Parent = Parent,
+                    Size = UDim2.new(1, 0, 1, 0),
+                    Raw = Color3.fromRGB(8, 9, 12),
+                    Alpha = 0.5,
+                    Z = 29
+                })
+
+                MakeImage({
+                    Parent = Parent,
+                    Icon = "lock",
+                    Anchor = Vector2.new(1, 0.5),
+                    Pos = UDim2.new(1, -14, 0.5, 0),
+                    Size = UDim2.fromOffset(15, 15),
+                    Raw = PlanColor,
+                    Z = 31
+                })
+
+                local Tag = ResolveTag({ Text = tostring(Need), Color = PlanColor })
+                local _, TagW = MakeTag(Parent, Tag, 31, UDim2.new(1, -36, 0.5, 0), Vector2.new(1, 0.5))
+
+                local Cover = MakeButton({
+                    Parent = Parent,
+                    Z = 32
+                })
+
+                Cover:Connect("MouseButton1Down", function()
+                    local Text = "This needs the " .. tostring(Need) .. " plan."
+                        .. (Library.Plan and (" Your plan: " .. tostring(Library.Plan) .. ".") or "")
+
+                    if Window and Window.Notice and Window.IsOpen then
+                        Window:Notice({
+                            Level = "warning",
+                            Title = tostring(Need) .. " feature",
+                            Text = Text,
+                            Icon = "lock",
+                            Key = "lock:" .. tostring(Need),
+                            Duration = 5
+                        })
+                    else
+                        Library:Notification({ Name = tostring(Need) .. " feature", Description = Text, Icon = "lock", Duration = 4 })
+                    end
+                end)
+            end
+        end
+    end
+
+    for _, Name in { "Toggle", "Button", "Slider", "RangeSlider", "Dropdown", "Textbox", "Keybind", "Colorpicker", "Label" } do
+        local Original = Library[Name]
+
+        if type(Original) == "function" then
+            Library[Name] = function(Self, Params)
+                local Need = type(Params) == "table" and (Params.Plan or Params.Lock) or nil
+
+                if Need == nil or Need == false then
+                    return Original(Self, Params)
+                end
+
+                local Own = { }
+
+                for Key, Value in pairs(Params) do
+                    Own[Key] = Value
+                end
+
+                local Allowed = Library:HasPlan(Need)
+
+                if Name == "Toggle" and Own.Tag == nil then
+                    Own.Tag = { Text = tostring(Need), Color = PlanColor }
+                end
+
+                if not Allowed then
+                    -- locked: nothing is remembered, nothing runs
+                    Own.Flag = nil
+                    Own.Default = nil
+
+                    Own.Callback = function() end
+                end
+
+                local FirstRow = type(Self.Rows) == "table" and #Self.Rows + 1 or nil
+                local Element = Original(Self, Own)
+
+                if not Allowed and FirstRow then
+                    LockRows(Self, FirstRow, Need)
+                end
+
+                return Element
+            end
+        end
+    end
+
+    -- Update check ------------------------------------------------------------------------------------------------------------
+    -- Codexa:CheckUpdate({ Version = "1.4", Url = "https://raw.githubusercontent.com/you/repo/main/version.txt" })
+    --   Url answers plain text ("1.5") or JSON { "version": "1.5", "notes": "...", "message": "..." }.
+    --   A newer version shows a banner in the window (or a notification when the menu is closed). Callback(Latest, Notes) runs too.
+    local function VersionParts(Text)
+        local Parts = { }
+
+        for Number in string.gmatch(tostring(Text), "%d+") do
+            table.insert(Parts, tonumber(Number))
+        end
+
+        return Parts
+    end
+
+    local function VersionNewer(Latest, Current)
+        local A, B = VersionParts(Latest), VersionParts(Current)
+
+        for Index = 1, math.max(#A, #B) do
+            local Left, Right = A[Index] or 0, B[Index] or 0
+
+            if Left ~= Right then
+                return Left > Right
+            end
+        end
+
+        return false
+    end
+
+    Library.VersionNewer = function(Self, Latest, Current)
+        return VersionNewer(Latest, Current)
+    end
+
+    Library.CheckUpdate = function(Self, Params)
+        Params = Params or { }
+
+        task.spawn(function()
+            local Body
+
+            if type(Params.Fetch) == "function" then
+                local Ok, Result = pcall(Params.Fetch)
+                Body = Ok and Result or nil
+            elseif type(Params.Url) == "string" then
+                local Ok, Result = pcall(function()
+                    return game:HttpGet(Params.Url)
+                end)
+
+                Body = Ok and Result or nil
+            end
+
+            if type(Body) ~= "string" or Body == "" or string.sub(Body, 1, 1) == "<" then return end
+
+            local Latest, Notes, Message
+
+            local DecodeOk, Data = pcall(function()
+                return HttpService:JSONDecode(Body)
+            end)
+
+            if DecodeOk and type(Data) == "table" then
+                Latest = Data.version or Data.Version
+                Notes = Data.notes or Data.changelog
+                Message = Data.message
+            else
+                Latest = string.match(Body, "%d+[%.%d]*")
+            end
+
+            if not Latest or not VersionNewer(Latest, Params.Version or Library.Version) then return end
+
+            Library.UpdateAvailable = { Version = tostring(Latest), Notes = Notes }
+
+            if type(Params.Callback) == "function" then
+                Library:SafeCall(Params.Callback, tostring(Latest), Notes)
+            end
+
+            if Params.Notice == false then return end
+
+            local Text = Message
+                or ("Version " .. tostring(Latest) .. " is out, you have " .. tostring(Params.Version or Library.Version)
+                    .. ". Run the script again to update.")
+
+            -- wait for the window to exist (this can be called before Codexa:Window)
+            for _ = 1, 60 do
+                if Library.Windows[1] or Library.Unloaded then break end
+                task.wait(0.5)
+            end
+
+            local Window = Library.Windows[1]
+            local Payload = {
+                Level = "info",
+                Title = Params.Title or "Update available",
+                Text = Text,
+                Icon = "download",
+                Key = "update",
+                Duration = 12
+            }
+
+            if Window and Window.Notice and Window.IsOpen and not Window.BodyHidden then
+                Window:Notice(Payload)
+            else
+                Library:Notification({ Name = Payload.Title, Description = Text, Icon = "download", Duration = 8 })
+            end
+        end)
     end
 
     getgenv().codexa = Library
