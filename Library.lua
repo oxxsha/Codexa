@@ -11829,7 +11829,7 @@ local Library = { } do
             { Frame = Items.ImportBox, Home = UDim2.fromOffset(0, 52) },
             { Frame = Items.ListHolder, Home = UDim2.fromOffset(0, 104) },
             { Frame = Items.InfoPanel, Home = UDim2.fromOffset(Col2X, 0) },
-            { Frame = Items.ThemePanel, Home = UDim2.fromOffset(Col2X, 216) }
+            { Frame = Items.ThemePanel, Home = UDim2.fromOffset(Col2X, InfoH + 12) }
         }
 
         local BlockSlide = 30
