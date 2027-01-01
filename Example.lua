@@ -200,18 +200,28 @@ local PerformanceSection = Dashboard:Section({
     Side = 2
 })
 
+-- Better / Good / Bad / Labels turn on the analysis: bars colored by how good each sample is, a verdict next to
+-- the name, avg / min / max / spread under the bars, and whether it is improving, steady or worsening.
 local FpsGraph = PerformanceSection:Graph({
     Name = "Frame rate",
     Unit = " fps",
     Samples = 36,
-    Min = 60
+    Min = 60,
+    Better = "higher",
+    Good = 55,
+    Bad = 30,
+    Labels = { "Smooth", "OK", "Laggy" }
 })
 
 local PingGraph = PerformanceSection:Graph({
     Name = "Ping",
     Unit = " ms",
     Samples = 36,
-    Min = 100
+    Min = 100,
+    Better = "lower",
+    Good = 80,
+    Bad = 200,
+    Labels = { "Great", "OK", "Poor" }
 })
 
 -- script

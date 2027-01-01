@@ -10486,6 +10486,8 @@ local Library = { } do
     --     Hero:SetImage(x) / SetTitle(t) / SetSubtitle(t) / SetPill(name, value)
     -- Section:Tiles({ Columns = 2, Tiles = { { Name = "Ping", Value = "-", Icon = "wifi" } } })   Tiles:Set(name, value)
     -- Section:Graph({ Name = "FPS", Unit = " fps", Samples = 36, Height = 64, Min = 1, Max = nil })   Graph:Push(number)
+    --     with Better = "higher" | "lower", Good = n, Bad = n, Labels = { "Smooth", "OK", "Laggy" } the graph also analyses
+    --     itself: colored bars, a verdict pill, average / lowest / highest / spread and a trend (improving, steady, worsening)
 
     local function ShowPicture(Object, Source)
         if type(Source) == "string" and (string.match(Source, "^rbxthumb://") or string.match(Source, "^rbxasset://")) then
@@ -10803,13 +10805,34 @@ local Library = { } do
             Items = { }
         }
 
+        -- Analysis: Better = "higher" (fps) or "lower" (ping), Good / Bad are the two limits, Labels are the three words
+        -- for good / ok / bad. Without Good and Bad the graph is just bars.
+        local Rated = Params.Good ~= nil and Params.Bad ~= nil
+        local Higher = Params.Better ~= "lower"
+        local Labels = Params.Labels or { "Good", "OK", "Poor" }
+
+        local Shades = {
+            Color3.fromRGB(72, 214, 168),
+            Color3.fromRGB(255, 170, 60),
+            Color3.fromRGB(235, 87, 87)
+        }
+
+        local function Rate(Value)
+            if Higher then
+                return Value >= Params.Good and 1 or (Value >= Params.Bad and 2 or 3)
+            end
+
+            return Value <= Params.Good and 1 or (Value <= Params.Bad and 2 or 3)
+        end
+
         local Pad = 14
         local PlotH = Params.Height or 64
         local Count = Graph.Samples
+        local Extra = Rated and 24 or 0
 
-        local Row = Section:AddRow(PlotH + 44, Graph.Name)
+        local Row = Section:AddRow(PlotH + 44 + Extra, Graph.Name)
 
-        MakeText({
+        local NameText = MakeText({
             Parent = Row.Instance,
             Text = Graph.Name,
             TextSize = 14,
@@ -10832,6 +10855,36 @@ local Library = { } do
             Align = Enum.TextXAlignment.Right,
             Z = 5
         })
+
+        -- the verdict ("Smooth", "Laggy", ...) as a small pill next to the name
+        local Pill, PillText
+
+        if Rated then
+            local NameW = math.ceil(MeasureText(Graph.Name, 14, 300, UiFont).X)
+
+            Pill = MakeFrame({
+                Parent = Row.Instance,
+                Pos = UDim2.fromOffset(Pad + NameW + 8, 10),
+                Size = UDim2.fromOffset(60, 16),
+                Raw = Shades[1],
+                Alpha = 0.84,
+                Round = 8,
+                Z = 5
+            })
+
+            PillText = MakeText({
+                Parent = Pill.Instance,
+                Text = "",
+                TextSize = 11,
+                Bold = true,
+                Size = UDim2.new(1, 0, 1, 0),
+                Align = Enum.TextXAlignment.Center,
+                Z = 6
+            })
+
+            PillText:ChangeItemTheme({ })
+            Pill.Instance.Visible = false
+        end
 
         local PlotW = Section.Width - Pad * 2
 
@@ -10861,8 +10914,109 @@ local Library = { } do
                 Z = 6
             })
 
+            if Rated then
+                Bar:ChangeItemTheme({ })
+            end
+
             Bar.Instance.Visible = false
-            Bars[Index] = Bar
+            Bars[Index] = { Frame = Bar, Shown = false }
+        end
+
+        -- the analysis line under the bars: average, lowest, highest, and where it is heading
+        local StatsText, TrendText
+
+        if Rated then
+            StatsText = MakeText({
+                Parent = Row.Instance,
+                Text = "",
+                TextSize = 12,
+                Pos = UDim2.fromOffset(Pad, 32 + PlotH + 6),
+                Size = UDim2.fromOffset(PlotW - 80, 16),
+                Color = "DimText",
+                Truncate = true,
+                Z = 5
+            })
+
+            TrendText = MakeText({
+                Parent = Row.Instance,
+                Text = "",
+                TextSize = 12,
+                Bold = true,
+                Anchor = Vector2.new(1, 0),
+                Pos = UDim2.fromOffset(Section.Width - Pad, 32 + PlotH + 6),
+                Size = UDim2.fromOffset(80, 16),
+                Color = "DimText",
+                Align = Enum.TextXAlignment.Right,
+                Z = 5
+            })
+
+            TrendText:ChangeItemTheme({ })
+        end
+
+        local function Motion(Seconds)
+            return TweenInfo.new(Library.ReduceMotion and 0 or Seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+        end
+
+        local function Analyse()
+            local Total, Low, High = 0, math.huge, -math.huge
+
+            for _, Value in Graph.Values do
+                Total += Value
+                Low = math.min(Low, Value)
+                High = math.max(High, Value)
+            end
+
+            local Average = Total / #Graph.Values
+            local Spread = 0
+
+            for _, Value in Graph.Values do
+                Spread += (Value - Average) ^ 2
+            end
+
+            Spread = math.sqrt(Spread / #Graph.Values)
+
+            local Verdict = Rate(Average)
+
+            PillText.Instance.Text = string.upper(tostring(Labels[Verdict] or ""))
+            PillText.Instance.TextColor3 = Shades[Verdict]
+
+            local PillW = math.ceil(MeasureText(PillText.Instance.Text, 11, 200, UiFontBold).X) + 14
+
+            Pill.Instance.Size = UDim2.fromOffset(PillW, 16)
+            Library:Tween({ BackgroundColor3 = Shades[Verdict] }, Motion(0.4), Pill.Instance)
+            Pill.Instance.Visible = true
+
+            StatsText.Instance.Text = string.format(
+                "avg %d   min %d   max %d   +/-%d",
+                math.floor(Average + 0.5), math.floor(Low + 0.5), math.floor(High + 0.5), math.floor(Spread + 0.5)
+            )
+
+            -- heading: the first third of the samples against the last third
+            local Trend, TrendColor = "collecting", nil
+
+            if #Graph.Values >= 9 then
+                local Third = math.floor(#Graph.Values / 3)
+                local Head, Tail = 0, 0
+
+                for Index = 1, Third do
+                    Head += Graph.Values[Index]
+                    Tail += Graph.Values[#Graph.Values - Index + 1]
+                end
+
+                local Change = (Tail - Head) / Third
+                local Limit = math.max(Average * 0.06, 1)
+
+                if math.abs(Change) < Limit then
+                    Trend, TrendColor = "steady", nil
+                elseif (Change > 0) == Higher then
+                    Trend, TrendColor = "improving", Shades[1]
+                else
+                    Trend, TrendColor = "worsening", Shades[3]
+                end
+            end
+
+            TrendText.Instance.Text = Trend
+            TrendText.Instance.TextColor3 = TrendColor or Library.Theme.DimText
         end
 
         local function Paint()
@@ -10880,12 +11034,26 @@ local Library = { } do
 
             for Index = 1, Count do
                 local Value = Graph.Values[Index - Shift]
-                local Bar = Bars[Index].Instance
+                local Entry = Bars[Index]
+                local Bar = Entry.Frame.Instance
 
                 if Value then
-                    Bar.Visible = true
-                    Bar.Size = UDim2.fromOffset(BarW, math.max(math.floor((PlotH - 12) * math.clamp(Value / Top, 0, 1)), 2))
+                    local Height = math.max(math.floor((PlotH - 12) * math.clamp(Value / Top, 0, 1)), 2)
+
+                    if not Entry.Shown then
+                        -- a new bar grows up from the floor
+                        Entry.Shown = true
+                        Bar.Size = UDim2.fromOffset(BarW, 2)
+                        Bar.Visible = true
+                    end
+
+                    Library:Tween({ Size = UDim2.fromOffset(BarW, Height) }, Motion(0.35), Bar)
+
+                    if Rated then
+                        Library:Tween({ BackgroundColor3 = Shades[Rate(Value)] }, Motion(0.35), Bar)
+                    end
                 else
+                    Entry.Shown = false
                     Bar.Visible = false
                 end
             end
@@ -10902,6 +11070,10 @@ local Library = { } do
 
             Graph.Items.Value.Instance.Text = tostring(math.floor(Value + 0.5)) .. Graph.Unit
             Paint()
+
+            if Rated then
+                Analyse()
+            end
         end
 
         return setmetatable(Graph, Library)
